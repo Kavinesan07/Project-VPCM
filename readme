@@ -1,0 +1,55 @@
+vpcm/
+├── docker-compose.yml          # MSSQL container (+ backend/frontend later)
+├── .env.example                # DB URL, JWT secret, APP_CURRENCY=USD
+├── .gitignore
+├── README.md                   # How to run, migrate, seed, test
+├── docs/                       # ER diagram, state diagrams, decisions.md
+│
+├── backend/
+│   ├── requirements.txt        # Pinned versions (fastapi, sqlalchemy, alembic, pyodbc, pytest...)
+│   ├── alembic.ini
+│   ├── alembic/
+│   │   └── versions/           # DB migrations
+│   ├── app/
+│   │   ├── main.py             # FastAPI app, CORS, error handler
+│   │   ├── config.py           # Settings from .env + approval thresholds
+│   │   ├── database.py         # SQLAlchemy engine & get_db()
+│   │   ├── security.py         # Password hash (bcrypt) & JWT token
+│   │   ├── permissions.py      # Role checks & FastAPI dependencies
+│   │   ├── exceptions.py       # Standard error response format
+│   │   ├── models.py           # All SQLAlchemy tables (or split into 2-3 files if big)
+│   │   ├── schemas.py          # Pydantic request/response schemas (extra="forbid")
+│   │   ├── seed.py             # Creates demo users, categories, vendors
+│   │   ├── routes/             # Thin API routes (no business logic here)
+│   │   │   ├── auth.py
+│   │   │   ├── vendors.py
+│   │   │   ├── requirements.py
+│   │   │   ├── quotations.py
+│   │   │   ├── purchases.py
+│   │   │   └── admin.py
+│   │   └── services/           # Business rules, status checks, calculations, audit log
+│   │       ├── vendor_service.py
+│   │       ├── requirement_service.py
+│   │       ├── quotation_service.py
+│   │       ├── purchase_service.py
+│   │       └── audit_service.py
+│   ├── uploads/                # Private uploaded PDFs/images (gitignored)
+│   └── tests/
+│       ├── conftest.py         # Test MSSQL DB setup & reset
+│       ├── test_auth.py
+│       ├── test_vendors.py
+│       ├── test_procurement.py
+│       └── test_purchases.py
+│
+└── frontend/
+    ├── package.json            # React, Vite, Bootstrap 5, React Router, Vitest
+    ├── src/
+    │   ├── main.jsx
+    │   ├── App.jsx             # Routes & protected pages
+    │   ├── api.js              # Fetch/axios helper with token & error handling
+    │   ├── AuthContext.jsx     # Logged-in user & token state
+    │   ├── components/         # Navbar, Pagination, ConfirmModal, StatusBadge
+    │   └── pages/              # 1 file per screen (Login, Dashboard, VendorForm,
+    │                           # Verification, Requirements, Quotation, Evaluation,
+    │                           # Approvals, PurchaseOrders, Admin)
+    └── tests/                  # Frontend Vitest tests
