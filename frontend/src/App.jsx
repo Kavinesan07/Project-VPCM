@@ -5,13 +5,16 @@ import { AuthProvider } from "./context/AuthContext";
 import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import VendorDirectory from "./pages/VendorDirectory";
+import VendorOnboarding from "./pages/VendorOnboarding";
+import VerificationQueue from "./pages/VerificationQueue";
 
 function ModulePlaceholder({ title }) {
   return (
     <Sidebar>
-      <div className="card border-0 shadow-sm rounded-4 p-4">
+      <div className="card surface-card shadow-sm rounded-4 p-4">
         <h3 className="fw-bold mb-2">{title}</h3>
-        <p className="text-muted mb-0">
+        <p className="text-secondary mb-0">
           This module will be connected as its backend endpoints are implemented.
         </p>
       </div>
@@ -39,7 +42,7 @@ function App() {
             path="/vendor/onboarding"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Vendor Onboarding Profile" />
+                <VendorOnboarding />
               </ProtectedRoute>
             }
           />
@@ -55,7 +58,7 @@ function App() {
             path="/verification"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Verification Queue" />
+                <VerificationQueue />
               </ProtectedRoute>
             }
           />
@@ -63,7 +66,7 @@ function App() {
             path="/vendors"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Vendor Directory" />
+                <VendorDirectory />
               </ProtectedRoute>
             }
           />

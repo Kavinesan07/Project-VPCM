@@ -71,11 +71,11 @@ export default function Login() {
   };
 
   return (
-    <div>
+    <div className="bg-app">
       {/* FULL-SCREEN HERO SECTION */}
       <section
         ref={heroSectionRef}
-        className="hero-section min-vh-100 text-white d-flex flex-column justify-content-between p-4 p-lg-5"
+        className="hero-section min-vh-100 d-flex flex-column justify-content-between p-4 p-lg-5"
       >
         {/* Top Brand */}
         <div className="container position-relative z-1">
@@ -87,12 +87,12 @@ export default function Login() {
           </div>
         </div>
 
-        {/* Hero Content: Left (Info) + Right (Animated Welcome Button) */}
+        {/* Hero Content */}
         <div className="container my-auto py-5 position-relative z-1">
           <div className="row align-items-center g-5">
             {/* LEFT SIDE */}
             <div className="col-lg-6 login-left">
-              <span className="badge rounded-pill bg-white bg-opacity-10 border border-white border-opacity-25 text-info px-3 py-2 mb-4 d-inline-flex align-items-center gap-2">
+              <span className="badge rounded-pill surface-card text-accent px-3 py-2 mb-4 d-inline-flex align-items-center gap-2">
                 <span className="pulse-dot rounded-circle d-inline-block"></span>
                 VENDOR MANAGEMENT PORTAL
               </span>
@@ -102,47 +102,47 @@ export default function Login() {
                 <br />
                 Procurement.
                 <br />
-                <span className="text-info">Stronger</span>
+                <span className="text-accent">Stronger</span>
                 <br />
                 Partnerships.
               </h1>
 
-              <p className="text-white-50 fs-6 lh-lg mb-4" style={{ maxWidth: 460 }}>
+              <p className="text-secondary fs-6 lh-lg mb-4" style={{ maxWidth: 460 }}>
                 Simplify vendor onboarding, manage procurement requirements, and
                 build trusted business relationships in one secure platform.
               </p>
 
-              <div className="d-flex flex-wrap gap-4 small text-white-50">
+              <div className="d-flex flex-wrap gap-4 small text-secondary">
                 <span className="d-flex align-items-center gap-2">
-                  <i className="bi bi-shield-check text-info fs-5"></i>
+                  <i className="bi bi-shield-check text-accent fs-5"></i>
                   Secure Platform
                 </span>
                 <span className="d-flex align-items-center gap-2">
-                  <i className="bi bi-graph-up-arrow text-info fs-5"></i>
+                  <i className="bi bi-graph-up-arrow text-accent fs-5"></i>
                   Smart Procurement
                 </span>
                 <span className="d-flex align-items-center gap-2">
-                  <i className="bi bi-people text-info fs-5"></i>
+                  <i className="bi bi-people text-accent fs-5"></i>
                   Trusted Vendors
                 </span>
               </div>
             </div>
 
-            {/* RIGHT SIDE: COOL ANIMATED WELCOME BUTTON */}
+            {/* RIGHT SIDE: ANIMATED WELCOME BUTTON */}
             <div className="col-lg-6 d-flex flex-column align-items-center align-items-lg-end justify-content-center text-center text-lg-end">
-              <div className="p-4 p-md-5 rounded-4 bg-white bg-opacity-10 border border-white border-opacity-25 shadow-lg">
-                <p className="text-info text-uppercase fw-semibold small mb-2">
+              <div className="surface-card p-4 p-md-5 rounded-4 shadow-lg">
+                <p className="text-accent text-uppercase fw-semibold small mb-2">
                   Ready to get started?
                 </p>
-                <h2 className="fw-bold text-white mb-3">Access Your Portal</h2>
-                <p className="text-white-50 small mb-4" style={{ maxWidth: 320 }}>
+                <h2 className="fw-bold mb-3">Access Your Portal</h2>
+                <p className="text-secondary small mb-4" style={{ maxWidth: 320 }}>
                   Click below to scroll down and sign in to your VPCM account.
                 </p>
 
                 <button
                   type="button"
                   onClick={scrollToLogin}
-                  className="btn welcome-btn rounded-pill px-5 py-3 fs-5 fw-bold d-inline-flex align-items-center gap-3"
+                  className="btn welcome-btn rounded-pill px-5 py-3 fs-5 d-inline-flex align-items-center gap-3"
                 >
                   <span>Welcome</span>
                   <i className="bi bi-arrow-down-circle-fill welcome-arrow fs-4"></i>
@@ -154,7 +154,7 @@ export default function Login() {
 
         {/* Footer */}
         <div className="container position-relative z-1">
-          <div className="d-flex justify-content-between flex-wrap gap-2 small text-white-50">
+          <div className="d-flex justify-content-between flex-wrap gap-2 small text-secondary">
             <span>© 2026 VPCM. All rights reserved.</span>
             <span>Built for better business.</span>
           </div>
@@ -168,11 +168,11 @@ export default function Login() {
       <section
         ref={loginSectionRef}
         id="login-section"
-        className="min-vh-100 bg-light d-flex align-items-center justify-content-center p-4"
+        className="min-vh-100 bg-app d-flex align-items-center justify-content-center p-4"
       >
-        <div className="card border-0 shadow-lg rounded-4 p-4 p-md-5 w-100" style={{ maxWidth: 460 }}>
+        <div className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100" style={{ maxWidth: 460 }}>
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <span className="text-info fw-bold text-uppercase small">
+            <span className="text-accent fw-bold text-uppercase small">
               — Welcome Back
             </span>
             <button
@@ -185,8 +185,8 @@ export default function Login() {
             </button>
           </div>
 
-          <h2 className="fw-bold text-dark mb-1">Sign in to your account</h2>
-          <p className="text-muted small mb-4">
+          <h2 className="fw-bold mb-1">Sign in to your account</h2>
+          <p className="text-secondary small mb-4">
             Enter your credentials to access your dashboard.
           </p>
 
@@ -203,14 +203,13 @@ export default function Login() {
           )}
 
           <form onSubmit={handleLogin} noValidate>
-            {/* Email */}
             <div className="mb-3">
               <label htmlFor="email" className="form-label fw-semibold small">
                 Email Address
               </label>
               <div className="input-group input-group-lg">
-                <span className="input-group-text bg-light">
-                  <i className="bi bi-envelope text-muted"></i>
+                <span className="input-group-text">
+                  <i className="bi bi-envelope text-secondary"></i>
                 </span>
                 <input
                   ref={emailInputRef}
@@ -227,14 +226,13 @@ export default function Login() {
               </div>
             </div>
 
-            {/* Password */}
             <div className="mb-3">
               <label htmlFor="password" className="form-label fw-semibold small">
                 Password
               </label>
               <div className="input-group input-group-lg">
-                <span className="input-group-text bg-light">
-                  <i className="bi bi-lock text-muted"></i>
+                <span className="input-group-text">
+                  <i className="bi bi-lock text-secondary"></i>
                 </span>
                 <input
                   id="password"
@@ -258,7 +256,6 @@ export default function Login() {
               </div>
             </div>
 
-            {/* Options */}
             <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
               <div className="form-check">
                 <input
@@ -268,35 +265,40 @@ export default function Login() {
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
                 />
-                <label htmlFor="rememberMe" className="form-check-label small text-muted">
+                <label htmlFor="rememberMe" className="form-check-label small text-secondary">
                   Remember me
                 </label>
               </div>
 
-              <Link to="/forgot-password" className="small fw-semibold text-decoration-none text-info">
+              <Link to="/forgot-password" className="small fw-semibold text-decoration-none text-accent">
                 Forgot password?
               </Link>
             </div>
 
-            {/* Submit */}
             <button
               type="submit"
               disabled={loading}
-              className="btn btn-primary login-button w-100 py-3 fw-semibold d-flex align-items-center justify-content-center gap-2"
+              className="btn login-button w-100 py-3 d-flex align-items-center justify-content-center gap-2"
             >
               {loading ? "Signing In..." : "Sign In"}
               <i className="bi bi-arrow-right"></i>
             </button>
           </form>
 
-          <hr className="divider-line" />
+          <div className="d-flex align-items-center gap-3 my-4 text-secondary small">
+            <hr className="flex-grow-1" />
+            <span className="text-uppercase" style={{ fontSize: 11 }}>Secure Access</span>
+            <hr className="flex-grow-1" />
+          </div>
 
+          <div className="surface-card rounded-3 d-flex align-items-center gap-2 p-2 px-3 small text-secondary mb-4">
+            <i className="bi bi-shield-lock-fill text-accent fs-5"></i>
+            <span>Your account and business information are protected.</span>
+          </div>
 
-         
-
-          <p className="text-center text-muted small mb-0">
+          <p className="text-center text-secondary small mb-0">
             Don&apos;t have a vendor account?{" "}
-            <Link to="/register" className="fw-semibold text-decoration-none text-info">
+            <Link to="/register" className="fw-semibold text-decoration-none text-accent">
               Create account
             </Link>
           </p>

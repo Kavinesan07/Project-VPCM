@@ -8,8 +8,8 @@ export default function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-vh-100 d-flex align-items-center justify-content-center bg-light">
-        <div className="spinner-border text-info" role="status">
+      <div className="min-vh-100 d-flex align-items-center justify-content-center bg-app">
+        <div className="spinner-border text-accent" role="status">
           <span className="visually-hidden">Loading...</span>
         </div>
       </div>

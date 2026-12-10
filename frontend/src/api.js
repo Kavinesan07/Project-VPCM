@@ -55,3 +55,41 @@ export async function apiRequest(path, options = {}) {
 
   return data;
 }
+
+export async function downloadDocumentFile(docId, filename = "document") {
+  const token = sessionStorage.getItem("access_token");
+  const response = await fetch(`${API_BASE}/documents/${docId}/download`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!response.ok) {
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (response.status === 401 && token) {
+      sessionStorage.removeItem("access_token");
+      sessionStorage.removeItem("user");
+      window.dispatchEvent(new CustomEvent("vpcm:unauthorized"));
+    }
+    const err = data?.error;
+    throw new ApiError(
+      response.status,
+      err?.code || "DOWNLOAD_FAILED",
+      err?.message || "Failed to download document.",
+      err?.details || []
+    );
+  }
+
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}

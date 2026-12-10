@@ -81,13 +81,13 @@ export default function Register() {
 
   return (
     <div className="hero-section min-vh-100 d-flex align-items-center justify-content-center p-4">
-      <div className="card border-0 shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1" style={{ maxWidth: 480 }}>
+      <div className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1" style={{ maxWidth: 480 }}>
         <div className="d-flex justify-content-between align-items-center mb-3">
           <div className="d-flex align-items-center gap-2">
             <div className="brand-icon rounded-3 d-grid align-items-center justify-content-center fs-5">
               <i className="bi bi-buildings-fill"></i>
             </div>
-            <span className="brand-text fs-4 fw-bold text-dark">VPCM</span>
+            <span className="brand-text fs-4 fw-bold">VPCM</span>
           </div>
           <Link to="/login" className="btn btn-sm btn-outline-secondary rounded-pill">
             <i className="bi bi-arrow-left me-1"></i>
@@ -95,9 +95,9 @@ export default function Register() {
           </Link>
         </div>
 
-        <p className="text-info fw-bold text-uppercase small mb-1">— Vendor Onboarding</p>
-        <h2 className="fw-bold text-dark mb-1">Create vendor account</h2>
-        <p className="text-muted small mb-4">
+        <p className="text-accent fw-bold text-uppercase small mb-1">— Vendor Onboarding</p>
+        <h2 className="fw-bold mb-1">Create vendor account</h2>
+        <p className="text-secondary small mb-4">
           Register your company to start vendor onboarding in Draft status.
         </p>
 
@@ -108,14 +108,13 @@ export default function Register() {
         )}
 
         <form onSubmit={handleSubmit} noValidate>
-          {/* Legal Name */}
           <div className="mb-3">
             <label htmlFor="legal_name" className="form-label fw-semibold small">
               Company Legal Name
             </label>
             <div className="input-group">
-              <span className="input-group-text bg-light">
-                <i className="bi bi-building text-muted"></i>
+              <span className="input-group-text">
+                <i className="bi bi-building text-secondary"></i>
               </span>
               <input
                 id="legal_name"
@@ -133,14 +132,13 @@ export default function Register() {
             </div>
           </div>
 
-          {/* Email */}
           <div className="mb-3">
             <label htmlFor="email" className="form-label fw-semibold small">
               Email Address
             </label>
             <div className="input-group">
-              <span className="input-group-text bg-light">
-                <i className="bi bi-envelope text-muted"></i>
+              <span className="input-group-text">
+                <i className="bi bi-envelope text-secondary"></i>
               </span>
               <input
                 id="email"
@@ -159,14 +157,13 @@ export default function Register() {
             </div>
           </div>
 
-          {/* Password */}
           <div className="mb-3">
             <label htmlFor="password" className="form-label fw-semibold small">
               Password
             </label>
             <div className="input-group">
-              <span className="input-group-text bg-light">
-                <i className="bi bi-lock text-muted"></i>
+              <span className="input-group-text">
+                <i className="bi bi-lock text-secondary"></i>
               </span>
               <input
                 id="password"
@@ -193,14 +190,13 @@ export default function Register() {
             </div>
           </div>
 
-          {/* Confirm Password */}
           <div className="mb-4">
             <label htmlFor="confirmPassword" className="form-label fw-semibold small">
               Confirm Password
             </label>
             <div className="input-group">
-              <span className="input-group-text bg-light">
-                <i className="bi bi-lock-fill text-muted"></i>
+              <span className="input-group-text">
+                <i className="bi bi-lock-fill text-secondary"></i>
               </span>
               <input
                 id="confirmPassword"
@@ -222,19 +218,19 @@ export default function Register() {
           <button
             type="submit"
             disabled={loading}
-            className="btn btn-primary login-button w-100 py-3 fw-semibold d-flex align-items-center justify-content-center gap-2"
+            className="btn login-button w-100 py-3 d-flex align-items-center justify-content-center gap-2"
           >
             {loading ? "Creating Account..." : "Create Vendor Account"}
             <i className="bi bi-person-plus"></i>
           </button>
         </form>
 
-        <p className="text-center text-muted small mt-4 mb-0">
+        <p className="text-center text-secondary small mt-4 mb-0">
           Already registered?{" "}
           <Link
             to="/login"
             state={{ scrollToLogin: true }}
-            className="fw-semibold text-decoration-none text-info"
+            className="fw-semibold text-decoration-none text-accent"
           >
             Sign in
           </Link>
