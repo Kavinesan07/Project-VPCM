@@ -5,11 +5,16 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     DATABASE_URL: str
+    TEST_DATABASE_URL: str = (
+        "mssql+pyodbc://sa:0203@KAVI/VPCM_TEST"
+        "?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=no&TrustServerCertificate=yes"
+    )
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     APP_CURRENCY: str = "USD"
-    CORS_ORIGINS: str = "http://localhost:5173"
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    UPLOAD_DIR: str = "uploads"
     DB_ECHO: bool = False
 
     @property
