@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -463,3 +464,44 @@ def test_vendor_isolation_profile_and_document_download_return_404(
         ).status_code
         == 403
     )
+
+
+def test_cloudinary_upload_and_authorized_download(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+    from app.services import storage_service
+
+    monkeypatch.setattr(settings, "CLOUDINARY_CLOUD_NAME", "demo-cloud")
+    monkeypatch.setattr(settings, "CLOUDINARY_API_KEY", "123456")
+    monkeypatch.setattr(settings, "CLOUDINARY_API_SECRET", "secret-key")
+
+    captured: dict = {}
+
+    def fake_upload(file_obj, **kwargs):
+        captured["data"] = file_obj.read()
+        captured["kwargs"] = kwargs
+        return {"secure_url": "https://res.cloudinary.com/demo-cloud/image/upload/v1/test.png"}
+
+    class FakeResp:
+        status_code = 200
+        content = PNG_BYTES
+
+    monkeypatch.setattr(storage_service.cloudinary.uploader, "upload", fake_upload)
+    monkeypatch.setattr(storage_service.httpx, "get", lambda url, timeout=20.0: FakeResp())
+
+    _, token = _register_and_login_vendor(client, email="cloud@vendor.com")
+    up = client.post(
+        "/api/v1/vendors/me/documents",
+        headers=_auth_header(token),
+        data={"document_type": "BANK_PROOF"},
+        files={"file": ("bank.png", PNG_BYTES, "image/png")},
+    )
+    assert up.status_code == 201
+    assert captured["data"] == PNG_BYTES
+    assert captured["kwargs"]["resource_type"] == "image"
+
+    doc_id = up.json()["id"]
+    dl = client.get(f"/api/v1/documents/{doc_id}/download", headers=_auth_header(token))
+    assert dl.status_code == 200
+    assert dl.content == PNG_BYTES

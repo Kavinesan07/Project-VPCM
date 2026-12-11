@@ -56,9 +56,9 @@ export async function apiRequest(path, options = {}) {
   return data;
 }
 
-export async function downloadDocumentFile(docId, filename = "document") {
+export async function downloadAuthorizedFile(path, filename = "document") {
   const token = sessionStorage.getItem("access_token");
-  const response = await fetch(`${API_BASE}/documents/${docId}/download`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 
@@ -78,7 +78,7 @@ export async function downloadDocumentFile(docId, filename = "document") {
     throw new ApiError(
       response.status,
       err?.code || "DOWNLOAD_FAILED",
-      err?.message || "Failed to download document.",
+      err?.message || "Failed to download file.",
       err?.details || []
     );
   }
@@ -92,4 +92,24 @@ export async function downloadDocumentFile(docId, filename = "document") {
   link.click();
   link.remove();
   window.URL.revokeObjectURL(url);
+}
+
+export function downloadDocumentFile(docId, filename = "document") {
+  return downloadAuthorizedFile(`/documents/${docId}/download`, filename);
+}
+
+export function downloadQuotationFile(quotationId, filename = "supporting-file") {
+  return downloadAuthorizedFile(`/quotations/${quotationId}/file/download`, filename);
+}
+
+export function validateAllowedUploadFile(file) {
+  if (!file) return "Please choose a file.";
+  const name = (file.name || "").toLowerCase();
+  if (![".pdf", ".png", ".jpg", ".jpeg"].some((ext) => name.endsWith(ext))) {
+    return "Only PDF, PNG, and JPG/JPEG files are allowed.";
+  }
+  if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+    return "File size must be under 5 MB.";
+  }
+  return null;
 }

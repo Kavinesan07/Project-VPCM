@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ApiError, apiRequest } from "../api";
+import { ApiError, apiRequest, downloadQuotationFile } from "../api";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 
@@ -734,6 +734,7 @@ export default function Requirements() {
                           <th>Unit Price</th>
                           <th>Total</th>
                           <th>Lead Time</th>
+                          <th>File</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -743,6 +744,22 @@ export default function Requirements() {
                             <td>{q.unit_price}</td>
                             <td className="text-accent fw-bold">{q.total_price}</td>
                             <td>{q.lead_time_days} days</td>
+                            <td>
+                              {q.supporting_original_filename ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    downloadQuotationFile(q.id, q.supporting_original_filename)
+                                  }
+                                  className="btn btn-sm btn-outline-secondary"
+                                >
+                                  <i className="bi bi-download me-1"></i>
+                                  File
+                                </button>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

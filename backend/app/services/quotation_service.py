@@ -1,14 +1,12 @@
 from datetime import date, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import now_utc
-from app.core.config import settings
 from app.core.exceptions import AppError
-from app.core.jurisdiction import ALLOWED_DOCUMENT_TYPES, MAX_DOCUMENT_BYTES, round_money
+from app.core.jurisdiction import round_money
 from app.dbmodel.enums import QuotationStatus, RequirementStatus, UserRole
 from app.dbmodel.models import (
     AuditLog,
@@ -19,7 +17,13 @@ from app.dbmodel.models import (
     User,
     Vendor,
 )
-from app.schemas.quotation import (
+from app.services.storage_service import (
+    delete_document_best_effort,
+    read_document_bytes,
+    save_document,
+    validate_upload_file,
+)
+from app.schemas.quotation import (   
     QuotationCreateRequest,
     QuotationOut,
     QuotationPatchRequest,
@@ -280,39 +284,12 @@ def upload_quotation_supporting_file(
             message="The quotation deadline has passed.",
         )
 
-    ext = Path(original_filename or "").suffix.lower()
-    if ext not in ALLOWED_DOCUMENT_TYPES:
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="File upload failed.",
-            details=[{"field": "file", "message": "Only PDF, PNG, and JPG files are allowed."}],
-        )
-    if len(content) == 0 or len(content) > MAX_DOCUMENT_BYTES:
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="File upload failed.",
-            details=[{"field": "file", "message": "File size must be between 1 byte and 5 MB."}],
-        )
-    content_type, magic_prefix = ALLOWED_DOCUMENT_TYPES[ext]
-    if not content.startswith(magic_prefix):
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="File upload failed.",
-            details=[{"field": "file", "message": "File content does not match its extension."}],
-        )
-
-    upload_dir = Path(settings.UPLOAD_DIR)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored_filename = f"quote-{uuid4().hex}{ext}"
-    file_path = upload_dir / stored_filename
-    file_path.write_bytes(content)
+    ext, content_type = validate_upload_file(original_filename, content)
+    stored_ref = save_document(ext, content, subfolder="quotations")  
 
     try:
         q.supporting_original_filename = Path(original_filename).name[:255]
-        q.supporting_stored_filename = stored_filename
+        q.supporting_stored_filename = stored_ref
         q.supporting_content_type = content_type
         q.supporting_file_size = len(content)
         db.commit()
@@ -320,8 +297,38 @@ def upload_quotation_supporting_file(
         return _to_quotation_out(db, q)
     except Exception:
         db.rollback()
-        file_path.unlink(missing_ok=True)
+        delete_document_best_effort(stored_ref)
         raise
+
+
+def get_quotation_file_for_download(
+    db: Session, viewer: User, quotation_id: int
+) -> tuple[Quotation, bytes]:
+    q = db.get(Quotation, quotation_id)
+    if q is None or not q.supporting_stored_filename:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Supporting file not found.")
+
+    if viewer.role == UserRole.VENDOR.value:
+        if not viewer.vendor_id or q.vendor_id != viewer.vendor_id:
+            raise AppError(status_code=404, code="NOT_FOUND", message="Supporting file not found.")
+    elif viewer.role == UserRole.PROCUREMENT_OFFICER.value:
+        req = db.get(Requirement, q.requirement_id)
+        if (
+            req is None
+            or req.created_by != viewer.id
+            or req.status in {RequirementStatus.DRAFT.value, RequirementStatus.PUBLISHED.value}
+            or q.status != QuotationStatus.SUBMITTED.value
+        ):
+            raise AppError(status_code=404, code="NOT_FOUND", message="Supporting file not found.")
+    elif viewer.role == UserRole.APPROVER.value:
+        purchase_stmt = select(Purchase.id).where(Purchase.quotation_id == q.id)
+        if viewer.approval_limit is not None:
+            purchase_stmt = purchase_stmt.where(Purchase.amount <= viewer.approval_limit)
+        if db.scalar(purchase_stmt) is None:
+            raise AppError(status_code=404, code="NOT_FOUND", message="Supporting file not found.")
+
+    content = read_document_bytes(q.supporting_stored_filename)
+    return q, content
 
 
 def submit_quotation(
