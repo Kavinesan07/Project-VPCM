@@ -9,6 +9,11 @@ const STATUS_STYLES = {
   VERIFIED: "bg-success text-white",
   REJECTED: "bg-danger text-white",
   PENDING: "bg-secondary text-white",
+  PUBLISHED: "bg-primary text-white",
+  UNDER_EVALUATION: "bg-warning text-dark",
+  PENDING_APPROVAL: "bg-info text-dark",
+  ORDERED: "bg-success text-white",
+  CANCELLED: "bg-danger text-white",
 };
 
 export default function StatusBadge({ status }) {

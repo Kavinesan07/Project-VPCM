@@ -1,0 +1,491 @@
+from datetime import date, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.clock import now_utc
+from app.core.config import settings
+from app.core.exceptions import AppError
+from app.core.jurisdiction import ALLOWED_DOCUMENT_TYPES, MAX_DOCUMENT_BYTES, round_money
+from app.dbmodel.enums import QuotationStatus, RequirementStatus, UserRole
+from app.dbmodel.models import (
+    AuditLog,
+    Invitation,
+    Purchase,
+    Quotation,
+    Requirement,
+    User,
+    Vendor,
+)
+from app.schemas.quotation import (
+    QuotationCreateRequest,
+    QuotationOut,
+    QuotationPatchRequest,
+    RequirementQuotationsResponse,
+    SealedSubmissionStatusOut,
+    VendorInvitationOut,
+)
+from app.schemas.requirement import RequirementDetailOut
+from app.services.requirement_service import REQUIREMENT_TRANSITIONS, _build_detail_out
+
+OPEN_AFTER_CLOSE_STATUSES = {
+    RequirementStatus.UNDER_EVALUATION.value,
+    RequirementStatus.PENDING_APPROVAL.value,
+    RequirementStatus.APPROVED.value,
+    RequirementStatus.ORDERED.value,
+}
+
+
+def _to_quotation_out(db: Session, q: Quotation) -> QuotationOut:
+    vendor = db.get(Vendor, q.vendor_id)
+    return QuotationOut(
+        id=q.id,
+        invitation_id=q.invitation_id,
+        requirement_id=q.requirement_id,
+        vendor_id=q.vendor_id,
+        vendor_name=vendor.legal_name if vendor else None,
+        unit_price=q.unit_price,
+        quantity=q.quantity,
+        total_price=q.total_price,
+        lead_time_days=q.lead_time_days,
+        valid_until=q.valid_until,
+        technical_response=q.technical_response,
+        supporting_original_filename=q.supporting_original_filename,
+        status=q.status,
+        submitted_at=q.submitted_at,
+        created_at=q.created_at,
+        updated_at=q.updated_at,
+    )
+
+
+def _validate_quotation_terms(
+    req: Requirement, quantity: int, valid_until: date
+) -> None:
+    errors: list[dict[str, str]] = []
+    if req.quantity is not None and quantity != req.quantity:
+        errors.append(
+            {
+                "field": "quantity",
+                "message": f"Quantity must equal requirement quantity ({req.quantity}).",
+            }
+        )
+    if req.quotation_deadline is not None:
+        min_valid_until = req.quotation_deadline.date() + timedelta(days=30)
+        if valid_until < min_valid_until:
+            errors.append(
+                {
+                    "field": "valid_until",
+                    "message": "valid_until must be at least 30 days after the quotation deadline.",
+                }
+            )
+    if errors:
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="Quotation validation failed.",
+            details=errors,
+        )
+
+
+def list_vendor_invitations(db: Session, vendor_user: User) -> list[VendorInvitationOut]:
+    if not vendor_user.vendor_id:
+        return []
+
+    rows = db.execute(
+        select(Invitation, Requirement, Quotation)
+        .join(Requirement, Requirement.id == Invitation.requirement_id)
+        .outerjoin(Quotation, Quotation.invitation_id == Invitation.id)
+        .where(
+            Invitation.vendor_id == vendor_user.vendor_id,
+            Requirement.status != RequirementStatus.DRAFT.value,
+        )
+        .order_by(Invitation.created_at.desc(), Invitation.id.desc())
+    ).all()
+
+    return [
+        VendorInvitationOut(
+            invitation_id=inv.id,
+            requirement_id=req.id,
+            requirement_title=req.title,
+            requirement_status=req.status,
+            quantity=req.quantity,
+            unit_of_measure=req.unit_of_measure,
+            currency=req.currency,
+            delivery_location=req.delivery_location,
+            quotation_deadline=req.quotation_deadline,
+            delivery_target=req.delivery_target,
+            quotation_id=q.id if q else None,
+            quotation_status=q.status if q else None,
+        )
+        for inv, req, q in rows
+    ]
+
+
+def create_quotation_draft(
+    db: Session, vendor_user: User, invitation_id: int, payload: QuotationCreateRequest
+) -> QuotationOut:
+    inv = db.get(Invitation, invitation_id)
+    if inv is None or not vendor_user.vendor_id or inv.vendor_id != vendor_user.vendor_id:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Invitation not found.")
+
+    req = db.get(Requirement, inv.requirement_id)
+    if req is None:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Requirement not found.")
+
+    if req.status != RequirementStatus.PUBLISHED.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message=f"Cannot create quotation when requirement is {req.status}.",
+        )
+
+    if req.quotation_deadline is None or now_utc() >= req.quotation_deadline:
+        raise AppError(
+            status_code=409,
+            code="DEADLINE_PASSED",
+            message="The quotation deadline has passed.",
+        )
+
+    existing = db.scalar(select(Quotation.id).where(Quotation.invitation_id == inv.id))
+    if existing is not None:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="A quotation already exists for this invitation.",
+        )
+
+    _validate_quotation_terms(req, payload.quantity, payload.valid_until)
+    total_price = round_money(payload.unit_price * payload.quantity)
+
+    q = Quotation(
+        invitation_id=inv.id,
+        requirement_id=req.id,
+        vendor_id=vendor_user.vendor_id,
+        unit_price=payload.unit_price,
+        quantity=payload.quantity,
+        total_price=total_price,
+        lead_time_days=payload.lead_time_days,
+        valid_until=payload.valid_until,
+        technical_response=payload.technical_response,
+        status=QuotationStatus.DRAFT.value,
+    )
+    db.add(q)
+    db.commit()
+    db.refresh(q)
+    return _to_quotation_out(db, q)
+
+
+def get_quotation(db: Session, viewer: User, quotation_id: int) -> QuotationOut:
+    q = db.get(Quotation, quotation_id)
+    if q is None:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    if viewer.role == UserRole.VENDOR.value:
+        if not viewer.vendor_id or q.vendor_id != viewer.vendor_id:
+            raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+    elif viewer.role == UserRole.PROCUREMENT_OFFICER.value:
+        req = db.get(Requirement, q.requirement_id)
+        if (
+            req is None
+            or req.created_by != viewer.id
+            or req.status == RequirementStatus.PUBLISHED.value
+            or req.status == RequirementStatus.DRAFT.value
+            or q.status != QuotationStatus.SUBMITTED.value
+        ):
+            raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+    elif viewer.role == UserRole.APPROVER.value:
+        purchase_stmt = select(Purchase.id).where(Purchase.quotation_id == q.id)
+        if viewer.approval_limit is not None:
+            purchase_stmt = purchase_stmt.where(Purchase.amount <= viewer.approval_limit)
+        if db.scalar(purchase_stmt) is None:
+            raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    return _to_quotation_out(db, q)
+
+
+def update_quotation_draft(
+    db: Session, vendor_user: User, quotation_id: int, payload: QuotationPatchRequest
+) -> QuotationOut:
+    q = db.get(Quotation, quotation_id)
+    if q is None or not vendor_user.vendor_id or q.vendor_id != vendor_user.vendor_id:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    if q.status != QuotationStatus.DRAFT.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Submitted quotations are locked and cannot be edited.",
+        )
+
+    req = db.get(Requirement, q.requirement_id)
+    if req is None or req.status != RequirementStatus.PUBLISHED.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Quotation cannot be edited because the requirement is not open.",
+        )
+
+    if req.quotation_deadline is None or now_utc() >= req.quotation_deadline:
+        raise AppError(
+            status_code=409,
+            code="DEADLINE_PASSED",
+            message="The quotation deadline has passed.",
+        )
+
+    new_unit_price = payload.unit_price if payload.unit_price is not None else q.unit_price
+    new_quantity = payload.quantity if payload.quantity is not None else q.quantity
+    new_valid_until = payload.valid_until if payload.valid_until is not None else q.valid_until
+    _validate_quotation_terms(req, new_quantity, new_valid_until)
+
+    for field in payload.model_fields_set:
+        setattr(q, field, getattr(payload, field))
+    q.total_price = round_money(new_unit_price * new_quantity)
+
+    db.commit()
+    db.refresh(q)
+    return _to_quotation_out(db, q)
+
+
+def upload_quotation_supporting_file(
+    db: Session,
+    vendor_user: User,
+    quotation_id: int,
+    original_filename: str,
+    content: bytes,
+) -> QuotationOut:
+    q = db.get(Quotation, quotation_id)
+    if q is None or not vendor_user.vendor_id or q.vendor_id != vendor_user.vendor_id:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    if q.status != QuotationStatus.DRAFT.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Submitted quotations are locked.",
+        )
+
+    req = db.get(Requirement, q.requirement_id)
+    if req is None or req.status != RequirementStatus.PUBLISHED.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Requirement is not open for quotations.",
+        )
+    if req.quotation_deadline is None or now_utc() >= req.quotation_deadline:
+        raise AppError(
+            status_code=409,
+            code="DEADLINE_PASSED",
+            message="The quotation deadline has passed.",
+        )
+
+    ext = Path(original_filename or "").suffix.lower()
+    if ext not in ALLOWED_DOCUMENT_TYPES:
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="File upload failed.",
+            details=[{"field": "file", "message": "Only PDF, PNG, and JPG files are allowed."}],
+        )
+    if len(content) == 0 or len(content) > MAX_DOCUMENT_BYTES:
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="File upload failed.",
+            details=[{"field": "file", "message": "File size must be between 1 byte and 5 MB."}],
+        )
+    content_type, magic_prefix = ALLOWED_DOCUMENT_TYPES[ext]
+    if not content.startswith(magic_prefix):
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="File upload failed.",
+            details=[{"field": "file", "message": "File content does not match its extension."}],
+        )
+
+    upload_dir = Path(settings.UPLOAD_DIR)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    stored_filename = f"quote-{uuid4().hex}{ext}"
+    file_path = upload_dir / stored_filename
+    file_path.write_bytes(content)
+
+    try:
+        q.supporting_original_filename = Path(original_filename).name[:255]
+        q.supporting_stored_filename = stored_filename
+        q.supporting_content_type = content_type
+        q.supporting_file_size = len(content)
+        db.commit()
+        db.refresh(q)
+        return _to_quotation_out(db, q)
+    except Exception:
+        db.rollback()
+        file_path.unlink(missing_ok=True)
+        raise
+
+
+def submit_quotation(
+    db: Session, vendor_user: User, quotation_id: int
+) -> QuotationOut:
+    q = db.get(Quotation, quotation_id)
+    if q is None or not vendor_user.vendor_id or q.vendor_id != vendor_user.vendor_id:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    if q.status != QuotationStatus.DRAFT.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Quotation has already been submitted.",
+        )
+
+    req = db.get(Requirement, q.requirement_id)
+    if req is None or req.status != RequirementStatus.PUBLISHED.value:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Requirement is not open for quotation submission.",
+        )
+
+    now = now_utc()
+    if req.quotation_deadline is None or now >= req.quotation_deadline:
+        raise AppError(
+            status_code=409,
+            code="DEADLINE_PASSED",
+            message="The quotation deadline has passed.",
+        )
+
+    q.status = QuotationStatus.SUBMITTED.value
+    q.submitted_at = now
+    db.add(
+        AuditLog(
+            actor_id=vendor_user.id,
+            action="QUOTATION_SUBMITTED",
+            entity_type="QUOTATION",
+            entity_id=str(q.id),
+            details={"requirement_id": req.id, "from_status": "DRAFT", "to_status": "SUBMITTED"},
+        )
+    )
+    db.commit()
+    db.refresh(q)
+    return _to_quotation_out(db, q)
+
+
+def list_requirement_quotations(
+    db: Session, officer: User, requirement_id: int
+) -> RequirementQuotationsResponse:
+    req = db.get(Requirement, requirement_id)
+    if req is None:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Requirement not found.")
+
+    if req.created_by != officer.id:
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only the requirement owner can view quotations.",
+        )
+
+    # Sealed rule (§5.5): before close, show ONLY whether invited vendors have submitted
+    if req.status == RequirementStatus.PUBLISHED.value:
+        rows = db.execute(
+            select(Invitation, Vendor.legal_name, Quotation)
+            .join(Vendor, Vendor.id == Invitation.vendor_id)
+            .outerjoin(Quotation, Quotation.invitation_id == Invitation.id)
+            .where(Invitation.requirement_id == req.id)
+            .order_by(Invitation.id.asc())
+        ).all()
+        submissions = [
+            SealedSubmissionStatusOut(
+                invitation_id=inv.id,
+                vendor_id=inv.vendor_id,
+                vendor_name=legal_name,
+                submitted=bool(q and q.status == QuotationStatus.SUBMITTED.value),
+                submitted_at=q.submitted_at if (q and q.status == QuotationStatus.SUBMITTED.value) else None,
+            )
+            for inv, legal_name, q in rows
+        ]
+        return RequirementQuotationsResponse(sealed=True, submissions=submissions, quotations=[])
+
+    if req.status in OPEN_AFTER_CLOSE_STATUSES:
+        quotes = list(
+            db.scalars(
+                select(Quotation)
+                .where(
+                    Quotation.requirement_id == req.id,
+                    Quotation.status == QuotationStatus.SUBMITTED.value,
+                )
+                .order_by(Quotation.submitted_at.asc(), Quotation.id.asc())
+            ).all()
+        )
+        return RequirementQuotationsResponse(
+            sealed=False,
+            submissions=[],
+            quotations=[_to_quotation_out(db, q) for q in quotes],
+        )
+
+    return RequirementQuotationsResponse(sealed=False, submissions=[], quotations=[])
+
+
+def close_quotations(
+    db: Session, officer: User, requirement_id: int
+) -> RequirementDetailOut:
+    req = db.get(Requirement, requirement_id)
+    if req is None:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Requirement not found.")
+
+    if req.created_by != officer.id:
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Only the requirement owner can close quotations.",
+        )
+
+    target_status = REQUIREMENT_TRANSITIONS.get((req.status, "close-quotations"))
+    if target_status is None:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message=f"Cannot close quotations from status {req.status}.",
+        )
+
+    now = now_utc()
+    if req.quotation_deadline is None or now < req.quotation_deadline:
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="Cannot close quotations before the quotation deadline.",
+        )
+
+    submitted_count = db.scalar(
+        select(func.count())
+        .select_from(Quotation)
+        .where(
+            Quotation.requirement_id == req.id,
+            Quotation.status == QuotationStatus.SUBMITTED.value,
+        )
+    ) or 0
+    if submitted_count < 1:
+        raise AppError(
+            status_code=409,
+            code="NO_QUOTATIONS",
+            message="At least one submitted quotation is required before closing.",
+        )
+
+    from_status = req.status
+    req.status = target_status
+    req.closed_at = now
+    db.add(
+        AuditLog(
+            actor_id=officer.id,
+            action="QUOTATIONS_CLOSED",
+            entity_type="REQUIREMENT",
+            entity_id=str(req.id),
+            details={
+                "from_status": from_status,
+                "to_status": target_status,
+                "submitted_count": submitted_count,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return _build_detail_out(db, req, officer)

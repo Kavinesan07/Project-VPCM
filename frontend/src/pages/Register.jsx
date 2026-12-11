@@ -14,6 +14,7 @@ export default function Register() {
     confirmPassword: "",
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -21,14 +22,18 @@ export default function Register() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     setServerError("");
-    setFieldErrors((prev) => ({ ...prev, [name]: "" }));
+    setFieldErrors((prev) => ({
+      ...prev,
+      [name]: "",
+      ...(name === "password" ? { confirmPassword: "" } : {}),
+    }));
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const validate = () => {
+  const validate = (values) => {
     const errors = {};
-    const trimmedName = formData.legal_name.trim();
-    const trimmedEmail = formData.email.trim();
+    const trimmedName = values.legal_name.trim();
+    const trimmedEmail = values.email.trim();
 
     if (trimmedName.length < 3 || trimmedName.length > 200) {
       errors.legal_name = "Legal name must be 3 to 200 characters.";
@@ -36,10 +41,10 @@ export default function Register() {
     if (!/^\S+@\S+\.\S+$/.test(trimmedEmail)) {
       errors.email = "Enter a valid email address.";
     }
-    if (!formData.password.trim() || formData.password.length < 8) {
+    if (!values.password.trim() || values.password.length < 8) {
       errors.password = "Password must be at least 8 non-blank characters.";
     }
-    if (formData.password !== formData.confirmPassword) {
+    if (values.password !== values.confirmPassword) {
       errors.confirmPassword = "Passwords do not match.";
     }
 
@@ -50,14 +55,25 @@ export default function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setServerError("");
-    if (!validate()) return;
+
+    // Read directly from form DOM as well so browser-autofilled inputs are always captured
+    const raw = new FormData(e.currentTarget);
+    const values = {
+      legal_name: String(raw.get("legal_name") ?? formData.legal_name),
+      email: String(raw.get("email") ?? formData.email),
+      password: String(raw.get("password") ?? formData.password),
+      confirmPassword: String(raw.get("confirmPassword") ?? formData.confirmPassword),
+    };
+    setFormData(values);
+
+    if (!validate(values)) return;
 
     setLoading(true);
     try {
       await registerVendor({
-        legal_name: formData.legal_name.trim(),
-        email: formData.email.trim().toLowerCase(),
-        password: formData.password,
+        legal_name: values.legal_name.trim(),
+        email: values.email.trim().toLowerCase(),
+        password: values.password,
       });
 
       navigate("/login", {
@@ -79,9 +95,16 @@ export default function Register() {
     }
   };
 
+  const passwordsMatchLive =
+    formData.confirmPassword.length > 0 &&
+    formData.password === formData.confirmPassword;
+
   return (
     <div className="hero-section min-vh-100 d-flex align-items-center justify-content-center p-4">
-      <div className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1" style={{ maxWidth: 480 }}>
+      <div
+        className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1"
+        style={{ maxWidth: 480 }}
+      >
         <div className="d-flex justify-content-between align-items-center mb-3">
           <div className="d-flex align-items-center gap-2">
             <div className="brand-icon rounded-3 d-grid align-items-center justify-content-center fs-5">
@@ -200,17 +223,34 @@ export default function Register() {
               </span>
               <input
                 id="confirmPassword"
-                type={showPassword ? "text" : "password"}
+                type={showConfirmPassword ? "text" : "password"}
                 name="confirmPassword"
-                className={`form-control ${fieldErrors.confirmPassword ? "is-invalid" : ""}`}
+                className={`form-control ${
+                  fieldErrors.confirmPassword
+                    ? "is-invalid"
+                    : passwordsMatchLive
+                    ? "is-valid"
+                    : ""
+                }`}
                 placeholder="Re-enter your password"
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 autoComplete="new-password"
                 required
               />
+              <button
+                type="button"
+                className="btn btn-outline-secondary"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+              >
+                <i className={showConfirmPassword ? "bi bi-eye-slash" : "bi bi-eye"}></i>
+              </button>
               {fieldErrors.confirmPassword && (
                 <div className="invalid-feedback">{fieldErrors.confirmPassword}</div>
+              )}
+              {passwordsMatchLive && !fieldErrors.confirmPassword && (
+                <div className="valid-feedback">Passwords match.</div>
               )}
             </div>
           </div>

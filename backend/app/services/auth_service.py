@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import AppError
 from app.core.security import create_access_token, hash_password, verify_password
 from app.dbmodel.models import AuditLog, User, Vendor, VendorVersion
-from app.schemas import LoginRequest, VendorRegisterRequest
+from app.schemas.auth import LoginRequest, VendorRegisterRequest
 
 #--------------------------------------------------------------------------------------------- register_class
 def register_vendor(db: Session, payload: VendorRegisterRequest) -> tuple[User, Vendor]:

@@ -1,12 +1,16 @@
+import argparse
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import settings
 from app.core.jurisdiction import mask_bank_account
 from app.core.security import hash_password
-from app.database import SessionLocal
+from app.dbmodel import models  # noqa: F401 - register all tables on Base.metadata
+from app.dbmodel.base import Base
 from app.dbmodel.enums import (
     DocumentDecision,
     DocumentType,
@@ -140,18 +144,21 @@ def _seed_vendor(
     return vendor
 
 
-def _migrate_local_demo_emails(db: Session) -> None:
-    for user in db.scalars(select(User).where(User.email.like("%@vpcm.local"))).all():
-        new_email = user.email.replace("@vpcm.local", "@vpcm.com")
-        if db.scalar(select(User.id).where(func.lower(User.email) == new_email)) is None:
-            user.email = new_email
-    for vendor in db.scalars(select(Vendor).where(Vendor.business_email.like("%@vpcm.local"))).all():
-        vendor.business_email = vendor.business_email.replace("@vpcm.local", "@vpcm.com")
+def _migrate_old_demo_emails(db: Session) -> None:
+    for suffix in ("@vpcm.local", "@vpcm.com"):
+        for user in db.scalars(select(User).where(User.email.like(f"%{suffix}"))).all():
+            new_email = user.email.replace(suffix, "@gmail.com")
+            if db.scalar(select(User.id).where(func.lower(User.email) == new_email)) is None:
+                user.email = new_email
+        for vendor in db.scalars(
+            select(Vendor).where(Vendor.business_email.like(f"%{suffix}"))
+        ).all():
+            vendor.business_email = vendor.business_email.replace(suffix, "@gmail.com")
     db.flush()
 
 
 def seed_database(db: Session) -> None:
-    _migrate_local_demo_emails(db)
+    _migrate_old_demo_emails(db)
 
     # 3 categories (1 inactive)
     _get_or_create_category(db, "IT Equipment", is_active=True)
@@ -159,35 +166,58 @@ def seed_database(db: Session) -> None:
     _get_or_create_category(db, "Legacy Stationery", is_active=False)
 
     # 2 Verification Officers
-    v1 = _get_or_create_user(db, "verifier1@vpcm.com", "Verification Officer 1", UserRole.VERIFICATION_OFFICER)
-    _get_or_create_user(db, "verifier2@vpcm.com", "Verification Officer 2", UserRole.VERIFICATION_OFFICER)
+    v1 = _get_or_create_user(
+        db, "verifier1@gmail.com", "Verification Officer 1", UserRole.VERIFICATION_OFFICER
+    )
+    _get_or_create_user(
+        db, "verifier2@gmail.com", "Verification Officer 2", UserRole.VERIFICATION_OFFICER
+    )
 
     # 2 Procurement Officers
-    _get_or_create_user(db, "" \
-    "", "Procurement Officer 1", UserRole.PROCUREMENT_OFFICER)
-    _get_or_create_user(db, "procurement2@vpcm.com", "Procurement Officer 2", UserRole.PROCUREMENT_OFFICER)
+    _get_or_create_user(
+        db, "procurement1@gmail.com", "Procurement Officer 1", UserRole.PROCUREMENT_OFFICER
+    )
+    _get_or_create_user(
+        db, "procurement2@gmail.com", "Procurement Officer 2", UserRole.PROCUREMENT_OFFICER
+    )
 
     # 3 Approvers (50k, 250k, 1M)
     _get_or_create_user(
-        db, "approver50k@vpcm.com", "Approver 50k", UserRole.APPROVER, approval_limit=Decimal("50000.00")
+        db,
+        "approver50k@gmail.com",
+        "Approver 50k",
+        UserRole.APPROVER,
+        approval_limit=Decimal("50000.00"),
     )
     _get_or_create_user(
-        db, "approver250k@vpcm.com", "Approver 250k", UserRole.APPROVER, approval_limit=Decimal("250000.00")
+        db,
+        "approver250k@gmail.com",
+        "Approver 250k",
+        UserRole.APPROVER,
+        approval_limit=Decimal("250000.00"),
     )
     _get_or_create_user(
-        db, "approver1m@vpcm.com", "Approver 1M", UserRole.APPROVER, approval_limit=Decimal("1000000.00")
+        db,
+        "approver1m@gmail.com",
+        "Approver 1M",
+        UserRole.APPROVER,
+        approval_limit=Decimal("1000000.00"),
     )
 
     # 1 Admin & 1 inactive user
-    _get_or_create_user(db, "admin@vpcm.com", "System Admin", UserRole.ADMIN)
+    _get_or_create_user(db, "admin@gmail.com", "System Admin", UserRole.ADMIN)
     _get_or_create_user(
-        db, "inactive@vpcm.com", "Inactive Staff", UserRole.PROCUREMENT_OFFICER, is_active=False
+        db,
+        "inactive@gmail.com",
+        "Inactive Staff",
+        UserRole.PROCUREMENT_OFFICER,
+        is_active=False,
     )
 
     # 3 approved vendors + 1 vendor in DRAFT
     _seed_vendor(
         db,
-        email="vendor1@vpcm.com",
+        email="vendor1@gmail.com",
         legal_name="Alpha Tech Supplies Ltd",
         status=VendorStatus.APPROVED,
         verifier=v1,
@@ -198,7 +228,7 @@ def seed_database(db: Session) -> None:
     )
     _seed_vendor(
         db,
-        email="vendor2@vpcm.com",
+        email="vendor2@gmail.com",
         legal_name="Beta Office Solutions Ltd",
         status=VendorStatus.APPROVED,
         verifier=v1,
@@ -209,7 +239,7 @@ def seed_database(db: Session) -> None:
     )
     _seed_vendor(
         db,
-        email="vendor3@vpcm.com",
+        email="vendor3@gmail.com",
         legal_name="Gamma Industrial Corp",
         status=VendorStatus.APPROVED,
         verifier=v1,
@@ -220,7 +250,7 @@ def seed_database(db: Session) -> None:
     )
     _seed_vendor(
         db,
-        email="vendor.draft@vpcm.com",
+        email="vendor.draft@gmail.com",
         legal_name="Delta Draft Trading Co",
         status=VendorStatus.DRAFT,
     )
@@ -228,7 +258,40 @@ def seed_database(db: Session) -> None:
     db.commit()
 
 
+def _ensure_db_and_tables(db_url: str) -> None:
+    parsed = make_url(db_url)
+    db_name = parsed.database
+    master_engine = create_engine(parsed.set(database="master"), isolation_level="AUTOCOMMIT")
+    try:
+        with master_engine.connect() as conn:
+            conn.execute(text(f"IF DB_ID('{db_name}') IS NULL CREATE DATABASE [{db_name}];"))
+            conn.execute(text(f"ALTER DATABASE [{db_name}] SET READ_COMMITTED_SNAPSHOT ON;"))
+    finally:
+        master_engine.dispose()
+
+    target_engine = create_engine(db_url, pool_pre_ping=True)
+    Base.metadata.create_all(bind=target_engine)
+    target_engine.dispose()
+
+
 if __name__ == "__main__":
-    with SessionLocal() as session:
+    parser = argparse.ArgumentParser(description="Seed VPCM sample data.")
+    parser.add_argument(
+        "--target",
+        choices=["test", "main"],
+        default="test",
+        help="Target database: 'test' (VPCM_TEST, default) or 'main' (VPCM).",
+    )
+    args = parser.parse_args()
+
+    target_url = settings.TEST_DATABASE_URL if args.target == "test" else settings.DATABASE_URL
+    db_label = make_url(target_url).database
+    _ensure_db_and_tables(target_url)
+
+    engine = create_engine(target_url, pool_pre_ping=True)
+    SessionTarget = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    with SessionTarget() as session:
         seed_database(session)
-    print(f"Seed complete. Demo password for all accounts: {DEMO_PASSWORD}")
+    engine.dispose()
+
+    print(f"Seed complete on [{db_label}]. Demo password for all accounts: {DEMO_PASSWORD}")
