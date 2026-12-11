@@ -15,7 +15,7 @@ from app.core.jurisdiction import (
 from app.dbmodel.base import utc_now
 from app.dbmodel.enums import DocumentDecision, DocumentType, UserRole, VendorStatus
 from app.dbmodel.models import AuditLog, User, Vendor, VendorDocument, VendorVersion
-from app.schemas import (
+from app.schemas.vendor import (
     DocumentDecisionRequest,
     VendorOut,
     VendorPatchRequest,

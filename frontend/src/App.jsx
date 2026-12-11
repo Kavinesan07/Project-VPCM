@@ -3,8 +3,10 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Sidebar from "./components/Sidebar";
 import { AuthProvider } from "./context/AuthContext";
 import Dashboard from "./pages/Dashboard";
+import InvitationsQuotations from "./pages/InvitationsQuotations";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import Requirements from "./pages/Requirements";
 import VendorDirectory from "./pages/VendorDirectory";
 import VendorOnboarding from "./pages/VendorOnboarding";
 import VerificationQueue from "./pages/VerificationQueue";
@@ -50,7 +52,7 @@ function App() {
             path="/invitations"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Invitations & Quotations" />
+                <InvitationsQuotations />
               </ProtectedRoute>
             }
           />
@@ -74,7 +76,7 @@ function App() {
             path="/requirements"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Requirements" />
+                <Requirements />
               </ProtectedRoute>
             }
           />

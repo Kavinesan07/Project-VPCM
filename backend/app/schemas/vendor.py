@@ -1,8 +1,7 @@
 from datetime import datetime
-from decimal import Decimal
-from typing import Annotated, Any
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.jurisdiction import (
     BANK_ACCOUNT_RE,
@@ -12,97 +11,8 @@ from app.core.jurisdiction import (
     mask_bank_account,
 )
 from app.dbmodel.enums import DocumentDecision, OrganizationType
+from app.schemas.common import ORMResponseModel, StrictRequestModel, strip_and_check_len
 
-TrimmedName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
-
-
-def _strip_and_check_len(value: str | None, field_name: str, min_len: int, max_len: int) -> str | None:
-    if value is None:
-        return None
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError(f"{field_name} cannot be empty or whitespace only.")
-    if len(cleaned) < min_len or len(cleaned) > max_len:
-        raise ValueError(f"{field_name} must be between {min_len} and {max_len} characters.")
-    return cleaned
-
-
-class StrictRequestModel(BaseModel):
-    """Base for all incoming JSON request bodies (rejects unknown fields -> 422)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-
-class ORMResponseModel(BaseModel):
-    """Base for outgoing responses mapped from SQLAlchemy models."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-# ---------------------------------------------------------------------------register
-
-class VendorRegisterRequest(StrictRequestModel):
-    email: EmailStr
-    password: str = Field(..., min_length=8, max_length=72)
-    legal_name: TrimmedName
-
-    @field_validator("email", mode="after")
-    @classmethod
-    def lowercase_email(cls, v: EmailStr) -> str:
-        return str(v).lower()
-
-    @field_validator("password")
-    @classmethod
-    def reject_blank_password(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Password cannot be whitespace only.")
-        return v
-
-
-class VendorRegisterResponse(ORMResponseModel):
-    user_id: int
-    vendor_id: int
-    email: EmailStr
-    role: str
-    legal_name: str
-    vendor_status: str
-
-# -------------------------------------------------------------------------login
-class LoginRequest(StrictRequestModel):
-    email: EmailStr
-    password: str = Field(..., min_length=1, max_length=72)
-
-    @field_validator("email", mode="after")
-    @classmethod
-    def lowercase_email(cls, v: EmailStr) -> str:
-        return str(v).lower()
-
-    @field_validator("password")
-    @classmethod
-    def reject_blank_password(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("Password cannot be empty or whitespace only.")
-        return v
-
-
-class UserOut(ORMResponseModel):
-    id: int
-    email: EmailStr
-    full_name: str | None = None
-    role: str
-    vendor_id: int | None = None
-    is_active: bool
-    approval_limit: Decimal | None = None
-
-
-class LoginResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
-    user: UserOut
-
-
-# --------------------------------------------------------------------------- vendor verification
 
 class VendorPatchRequest(StrictRequestModel):
     version: int = Field(..., ge=1)
@@ -122,7 +32,7 @@ class VendorPatchRequest(StrictRequestModel):
     @field_validator("legal_name")
     @classmethod
     def validate_legal_name(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "legal_name", 3, 200)
+        return strip_and_check_len(v, "legal_name", 3, 200)
 
     @field_validator("registration_number")
     @classmethod
@@ -147,17 +57,17 @@ class VendorPatchRequest(StrictRequestModel):
     @field_validator("address_line")
     @classmethod
     def validate_address_line(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "address_line", 5, 200)
+        return strip_and_check_len(v, "address_line", 5, 200)
 
     @field_validator("city")
     @classmethod
     def validate_city(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "city", 2, 100)
+        return strip_and_check_len(v, "city", 2, 100)
 
     @field_validator("contact_name")
     @classmethod
     def validate_contact_name(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "contact_name", 3, 100)
+        return strip_and_check_len(v, "contact_name", 3, 100)
 
     @field_validator("business_email", mode="after")
     @classmethod
@@ -177,7 +87,7 @@ class VendorPatchRequest(StrictRequestModel):
     @field_validator("bank_name")
     @classmethod
     def validate_bank_name(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "bank_name", 3, 100)
+        return strip_and_check_len(v, "bank_name", 3, 100)
 
     @field_validator("bank_account_number")
     @classmethod
@@ -272,7 +182,7 @@ class DocumentDecisionRequest(StrictRequestModel):
     @field_validator("comment")
     @classmethod
     def validate_comment(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "comment", 10, 500)
+        return strip_and_check_len(v, "comment", 10, 500)
 
 
 class VerificationCommentRequest(StrictRequestModel):
@@ -281,7 +191,7 @@ class VerificationCommentRequest(StrictRequestModel):
     @field_validator("comment")
     @classmethod
     def validate_comment(cls, v: str) -> str:
-        cleaned = _strip_and_check_len(v, "comment", 10, 1000)
+        cleaned = strip_and_check_len(v, "comment", 10, 1000)
         assert cleaned is not None
         return cleaned
 
@@ -292,4 +202,4 @@ class VerificationApproveRequest(StrictRequestModel):
     @field_validator("comment")
     @classmethod
     def validate_comment(cls, v: str | None) -> str | None:
-        return _strip_and_check_len(v, "comment", 10, 1000)
+        return strip_and_check_len(v, "comment", 10, 1000)

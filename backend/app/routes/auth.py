@@ -5,7 +5,7 @@ from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.database import get_db
 from app.dbmodel.models import User
-from app.schemas import (
+from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
     UserOut,

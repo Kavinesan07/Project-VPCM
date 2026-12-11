@@ -6,7 +6,7 @@ from app.core.permissions import require_roles
 from app.database import get_db
 from app.dbmodel.enums import DocumentType, UserRole, VendorStatus
 from app.dbmodel.models import User
-from app.schemas import (
+from app.schemas.vendor import (
     DocumentDecisionRequest,
     PaginatedVendorsOut,
     VendorDocumentOut,

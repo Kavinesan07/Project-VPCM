@@ -1,0 +1,830 @@
+import React, { useEffect, useState } from "react";
+import { ApiError, apiRequest } from "../api";
+import Sidebar from "../components/Sidebar";
+import StatusBadge from "../components/StatusBadge";
+
+const UOM_OPTIONS = ["EACH", "BOX", "KG", "LITRE", "HOUR"];
+
+const EMPTY_CRITERIA = [
+  { name: "Price", weight: 60, criterion_type: "PRICE" },
+  { name: "Technical & Delivery", weight: 40, criterion_type: "MANUAL" },
+];
+
+const EMPTY_FORM = {
+  title: "",
+  category_id: "",
+  description: "",
+  quantity: "",
+  unit_of_measure: "EACH",
+  estimated_unit_price: "",
+  specifications: "",
+  delivery_location: "",
+  quotation_deadline: "",
+  delivery_target: "",
+  criteria: EMPTY_CRITERIA,
+};
+
+function toLocalInputDatetime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+export default function Requirements() {
+  const [items, setItems] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [approvedVendors, setApprovedVendors] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [quotationsState, setQuotationsState] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [inviteVendorId, setInviteVendorId] = useState("");
+  const [cancelReason, setCancelReason] = useState("");
+  const [mode, setMode] = useState("LIST"); // LIST | FORM | DETAIL
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const refreshList = async () => {
+    const res = await apiRequest("/requirements?page=1&page_size=50");
+    setItems(res.items || []);
+  };
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiRequest("/requirements?page=1&page_size=50"),
+      apiRequest("/categories"),
+      apiRequest("/vendors?status=APPROVED&page=1&page_size=100"),
+    ])
+      .then(([reqRes, catRes, venRes]) => {
+        if (!active) return;
+        setItems(reqRes.items || []);
+        setCategories(catRes || []);
+        setApprovedVendors(venRes.items || []);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof ApiError ? err.message : "Failed to load data.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const totalWeight = form.criteria.reduce((sum, c) => sum + (Number(c.weight) || 0), 0);
+  const previewTotal =
+    Number(form.quantity) > 0 && Number(form.estimated_unit_price) > 0
+      ? (Number(form.quantity) * Number(form.estimated_unit_price)).toFixed(2)
+      : "0.00";
+
+  const openCreate = () => {
+    setSelected(null);
+    setForm({
+      ...EMPTY_FORM,
+      category_id: categories[0]?.id ? String(categories[0].id) : "",
+      criteria: EMPTY_CRITERIA.map((c) => ({ ...c })),
+    });
+    setFieldErrors({});
+    setError("");
+    setSuccess("");
+    setMode("FORM");
+  };
+
+  const openDetail = async (reqId) => {
+    setError("");
+    setSuccess("");
+    try {
+      const detail = await apiRequest(`/requirements/${reqId}`);
+      setSelected(detail);
+      setCancelReason("");
+      if (detail.status !== "DRAFT" && detail.status !== "CANCELLED") {
+        const qRes = await apiRequest(`/requirements/${reqId}/quotations`);
+        setQuotationsState(qRes);
+      } else {
+        setQuotationsState(null);
+      }
+      setMode("DETAIL");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load requirement.");
+    }
+  };
+
+  const openEditDraft = () => {
+    if (!selected) return;
+    setForm({
+      title: selected.title || "",
+      category_id: String(selected.category_id || ""),
+      description: selected.description || "",
+      quantity: selected.quantity ? String(selected.quantity) : "",
+      unit_of_measure: selected.unit_of_measure || "EACH",
+      estimated_unit_price: selected.estimated_unit_price || "",
+      specifications: selected.specifications || "",
+      delivery_location: selected.delivery_location || "",
+      quotation_deadline: toLocalInputDatetime(selected.quotation_deadline),
+      delivery_target: selected.delivery_target || "",
+      criteria:
+        selected.criteria?.length >= 2
+          ? selected.criteria.map((c) => ({
+              name: c.name,
+              weight: c.weight,
+              criterion_type: c.criterion_type,
+            }))
+          : EMPTY_CRITERIA.map((c) => ({ ...c })),
+    });
+    setFieldErrors({});
+    setError("");
+    setSuccess("");
+    setMode("FORM");
+  };
+
+  const handleCriterionChange = (index, field, value) => {
+    setForm((prev) => {
+      const next = prev.criteria.map((c, i) =>
+        i === index ? { ...c, [field]: field === "weight" ? Number(value) : value } : c
+      );
+      return { ...prev, criteria: next };
+    });
+  };
+
+  const addCriterion = () => {
+    if (form.criteria.length >= 5) return;
+    setForm((prev) => ({
+      ...prev,
+      criteria: [...prev.criteria, { name: "", weight: 0, criterion_type: "MANUAL" }],
+    }));
+  };
+
+  const removeCriterion = (index) => {
+    if (form.criteria.length <= 2) return;
+    setForm((prev) => ({
+      ...prev,
+      criteria: prev.criteria.filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleSaveForm = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    setFieldErrors({});
+
+    const payload = {
+      title: form.title.trim(),
+      category_id: Number(form.category_id),
+    };
+    if (form.description.trim()) payload.description = form.description.trim();
+    if (form.quantity) payload.quantity = Number(form.quantity);
+    if (form.unit_of_measure) payload.unit_of_measure = form.unit_of_measure;
+    if (form.estimated_unit_price) payload.estimated_unit_price = form.estimated_unit_price;
+    if (form.specifications.trim()) payload.specifications = form.specifications.trim();
+    if (form.delivery_location.trim()) payload.delivery_location = form.delivery_location.trim();
+    if (form.quotation_deadline) {
+      payload.quotation_deadline = new Date(form.quotation_deadline).toISOString();
+    }
+    if (form.delivery_target) payload.delivery_target = form.delivery_target;
+    payload.criteria = form.criteria;
+
+    try {
+      let saved;
+      if (selected) {
+        saved = await apiRequest(`/requirements/${selected.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ ...payload, version: selected.version }),
+        });
+        setSuccess(`Draft updated (v${saved.version}).`);
+      } else {
+        saved = await apiRequest("/requirements", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setSuccess("Draft requirement created.");
+      }
+      setSelected(saved);
+      await refreshList();
+      setMode("DETAIL");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setFieldErrors(err.fieldErrors);
+        setError(
+          err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+        );
+      } else {
+        setError("Failed to save requirement.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInvite = async () => {
+    if (!selected || !inviteVendorId) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/invitations`, {
+        method: "POST",
+        body: JSON.stringify({ vendor_id: Number(inviteVendorId) }),
+      });
+      setInviteVendorId("");
+      await openDetail(selected.id);
+      setSuccess("Vendor invited.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to invite vendor.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveInvite = async (invId) => {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/invitations/${invId}`, {
+        method: "DELETE",
+      });
+      await openDetail(selected.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to remove invitation.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTransition = async (action) => {
+    if (!selected) return;
+    if (action === "cancel" && cancelReason.trim().length < 10) {
+      setError("Cancellation reason must be at least 10 characters.");
+      return;
+    }
+    if (!window.confirm(`Confirm ${action.toUpperCase()} for "${selected.title}"?`)) return;
+
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const updated = await apiRequest(`/requirements/${selected.id}/${action}`, {
+        method: "POST",
+        body: action === "cancel" ? JSON.stringify({ reason: cancelReason.trim() }) : undefined,
+      });
+      setSelected(updated);
+      await refreshList();
+      await openDetail(updated.id);
+      setSuccess(`Requirement moved to ${updated.status}.`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+          : `Failed to ${action}.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sidebar>
+      <div className="container-fluid px-0">
+        <div className="surface-card rounded-4 p-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+          <div>
+            <h3 className="fw-bold mb-1">Purchase Requirements</h3>
+            <p className="text-secondary small mb-0">
+              Create drafts, configure weighted evaluation criteria, invite approved vendors, and manage sealed bids.
+            </p>
+          </div>
+          <div className="d-flex gap-2">
+            {mode !== "LIST" && (
+              <button
+                type="button"
+                onClick={() => setMode("LIST")}
+                className="btn btn-outline-secondary rounded-pill px-3"
+              >
+                Back to List
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCreate}
+              className="btn accent-btn rounded-pill px-4"
+            >
+              + New Requirement
+            </button>
+          </div>
+        </div>
+
+        {error && <div className="alert alert-danger mb-3">{error}</div>}
+        {success && <div className="alert alert-success mb-3">{success}</div>}
+
+        {mode === "LIST" && (
+          <div className="surface-card rounded-4 p-3">
+            {loading ? (
+              <div className="text-center py-4">
+                <div className="spinner-border text-accent" />
+              </div>
+            ) : items.length === 0 ? (
+              <p className="text-secondary text-center py-4 mb-0">No requirements yet.</p>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-dark table-hover align-middle mb-0">
+                  <thead>
+                    <tr className="text-secondary small">
+                      <th>ID</th>
+                      <th>Title</th>
+                      <th>Category</th>
+                      <th>Est. Total</th>
+                      <th>Deadline</th>
+                      <th>Status</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((r) => (
+                      <tr key={r.id}>
+                        <td>#{r.id}</td>
+                        <td className="fw-semibold">{r.title}</td>
+                        <td>{r.category_name}</td>
+                        <td>
+                          {r.estimated_total
+                            ? `${r.currency} ${Number(r.estimated_total).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                            : "—"}
+                        </td>
+                        <td className="small text-secondary">
+                          {r.quotation_deadline
+                            ? new Date(r.quotation_deadline).toLocaleString()
+                            : "—"}
+                        </td>
+                        <td>
+                          <StatusBadge status={r.status} />
+                        </td>
+                        <td className="text-end">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(r.id)}
+                            className="btn btn-sm btn-outline-light rounded-pill px-3"
+                          >
+                            Open
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === "FORM" && (
+          <form onSubmit={handleSaveForm}>
+            <div className="surface-card rounded-4 p-4 mb-4">
+              <h5 className="fw-bold text-accent mb-3">
+                {selected ? `Edit Draft #${selected.id} (v${selected.version})` : "New Draft Requirement"}
+              </h5>
+              <div className="row g-3">
+                <div className="col-md-8">
+                  <label className="form-label small fw-semibold">Title (10–150 chars)</label>
+                  <input
+                    className={`form-control ${fieldErrors.title ? "is-invalid" : ""}`}
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    required
+                  />
+                  <div className="invalid-feedback">{fieldErrors.title}</div>
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold">Category</label>
+                  <select
+                    className={`form-select ${fieldErrors.category_id ? "is-invalid" : ""}`}
+                    value={form.category_id}
+                    onChange={(e) => setForm({ ...form, category_id: e.target.value })}
+                    required
+                  >
+                    <option value="">Select category...</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="invalid-feedback">{fieldErrors.category_id}</div>
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label small fw-semibold">Quantity</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100000"
+                    className="form-control"
+                    value={form.quantity}
+                    onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label small fw-semibold">Unit</label>
+                  <select
+                    className="form-select"
+                    value={form.unit_of_measure}
+                    onChange={(e) => setForm({ ...form, unit_of_measure: e.target.value })}
+                  >
+                    {UOM_OPTIONS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label small fw-semibold">Est. Unit Price (USD)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    className="form-control"
+                    value={form.estimated_unit_price}
+                    onChange={(e) => setForm({ ...form, estimated_unit_price: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-3">
+                  <label className="form-label small fw-semibold">Est. Total (Server Calculated)</label>
+                  <div className="form-control bg-app text-accent fw-bold">
+                    USD {previewTotal}
+                  </div>
+                </div>
+
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold">Quotation Deadline (min +24h)</label>
+                  <input
+                    type="datetime-local"
+                    className="form-control"
+                    value={form.quotation_deadline}
+                    onChange={(e) => setForm({ ...form, quotation_deadline: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold">Delivery Target (min +7d)</label>
+                  <input
+                    type="date"
+                    className="form-control"
+                    value={form.delivery_target}
+                    onChange={(e) => setForm({ ...form, delivery_target: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-4">
+                  <label className="form-label small fw-semibold">Delivery Location</label>
+                  <input
+                    className="form-control"
+                    value={form.delivery_location}
+                    onChange={(e) => setForm({ ...form, delivery_location: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Description (30–2000 chars)</label>
+                  <textarea
+                    rows={3}
+                    className="form-control"
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label className="form-label small fw-semibold">Specifications (20–3000 chars)</label>
+                  <textarea
+                    rows={3}
+                    className="form-control"
+                    value={form.specifications}
+                    onChange={(e) => setForm({ ...form, specifications: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Dynamic Criteria Builder */}
+            <div className="surface-card rounded-4 p-4 mb-4">
+              <div className="d-flex align-items-center justify-content-between mb-3">
+                <div>
+                  <h5 className="fw-bold text-accent mb-0">Evaluation Criteria (2–5 rows)</h5>
+                  <small className="text-secondary">
+                    Exactly one PRICE criterion required. Weights must sum to 100.
+                  </small>
+                </div>
+                <span
+                  className={`badge rounded-pill px-3 py-2 ${
+                    totalWeight === 100 ? "bg-success" : "bg-warning text-dark"
+                  }`}
+                >
+                  Total Weight: {totalWeight} / 100
+                </span>
+              </div>
+
+              <div className="d-flex flex-column gap-2 mb-3">
+                {form.criteria.map((c, idx) => (
+                  <div className="row g-2 align-items-center" key={idx}>
+                    <div className="col-md-5">
+                      <input
+                        className="form-control form-control-sm"
+                        placeholder="Criterion name"
+                        value={c.name}
+                        onChange={(e) => handleCriterionChange(idx, "name", e.target.value)}
+                      />
+                    </div>
+                    <div className="col-md-3">
+                      <select
+                        className="form-select form-select-sm"
+                        value={c.criterion_type}
+                        onChange={(e) =>
+                          handleCriterionChange(idx, "criterion_type", e.target.value)
+                        }
+                      >
+                        <option value="PRICE">PRICE (auto)</option>
+                        <option value="MANUAL">MANUAL</option>
+                      </select>
+                    </div>
+                    <div className="col-md-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        className="form-control form-control-sm"
+                        value={c.weight}
+                        onChange={(e) => handleCriterionChange(idx, "weight", e.target.value)}
+                      />
+                    </div>
+                    <div className="col-md-2 text-end">
+                      <button
+                        type="button"
+                        disabled={form.criteria.length <= 2}
+                        onClick={() => removeCriterion(idx)}
+                        className="btn btn-sm btn-outline-danger"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {form.criteria.length < 5 && (
+                <button
+                  type="button"
+                  onClick={addCriterion}
+                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                >
+                  + Add Criterion
+                </button>
+              )}
+            </div>
+
+            <button type="submit" disabled={busy} className="btn accent-btn rounded-pill px-5 py-2">
+              {busy ? "Saving..." : selected ? "Save Draft Changes" : "Create Draft"}
+            </button>
+          </form>
+        )}
+
+        {mode === "DETAIL" && selected && (
+          <div className="row g-4">
+            <div className="col-lg-7">
+              <div className="surface-card rounded-4 p-4 mb-4">
+                <div className="d-flex justify-content-between align-items-start gap-2 mb-3">
+                  <div>
+                    <h4 className="fw-bold mb-1">{selected.title}</h4>
+                    <div className="small text-secondary">
+                      {selected.category_name} · Version v{selected.version}
+                    </div>
+                  </div>
+                  <StatusBadge status={selected.status} />
+                </div>
+
+                <div className="row g-2 small mb-3 p-3 rounded-3 bg-app border border-secondary-subtle">
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Quantity:</span> {selected.quantity || "—"}{" "}
+                    {selected.unit_of_measure || ""}
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Est. Total:</span>{" "}
+                    {selected.estimated_total ? `${selected.currency} ${selected.estimated_total}` : "—"}
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Deadline:</span>{" "}
+                    {selected.quotation_deadline
+                      ? new Date(selected.quotation_deadline).toLocaleString()
+                      : "—"}
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Delivery Target:</span>{" "}
+                    {selected.delivery_target || "—"}
+                  </div>
+                </div>
+
+                <p className="small text-secondary mb-3">{selected.description || "No description."}</p>
+
+                <div className="d-flex flex-wrap gap-2">
+                  {selected.status === "DRAFT" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={openEditDraft}
+                        className="btn btn-sm btn-outline-light rounded-pill px-3"
+                      >
+                        Edit Draft
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTransition("publish")}
+                        className="btn btn-sm accent-btn rounded-pill px-4"
+                      >
+                        Publish Requirement
+                      </button>
+                    </>
+                  )}
+                  {selected.status === "PUBLISHED" && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleTransition("close-quotations")}
+                      className="btn btn-sm accent-btn rounded-pill px-4"
+                    >
+                      Close Quotations
+                    </button>
+                  )}
+                </div>
+
+                {["DRAFT", "PUBLISHED", "UNDER_EVALUATION"].includes(selected.status) && (
+                  <div className="mt-4 pt-3 border-top border-secondary-subtle">
+                    <div className="input-group input-group-sm">
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Cancellation reason (min 10 chars)"
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTransition("cancel")}
+                        className="btn btn-outline-danger"
+                      >
+                        Cancel Requirement
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Sealed / Unsealed Quotations */}
+              {quotationsState && (
+                <div className="surface-card rounded-4 p-4">
+                  <h5 className="fw-bold text-accent mb-3">
+                    {quotationsState.sealed
+                      ? "Sealed Submission Status (Prices Hidden Until Close)"
+                      : "Submitted Quotations"}
+                  </h5>
+
+                  {quotationsState.sealed ? (
+                    <table className="table table-dark table-sm mb-0">
+                      <thead>
+                        <tr className="text-secondary small">
+                          <th>Vendor</th>
+                          <th>Submitted</th>
+                          <th>Submitted At</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {quotationsState.submissions.map((s) => (
+                          <tr key={s.invitation_id}>
+                            <td>{s.vendor_name}</td>
+                            <td>
+                              <span
+                                className={`badge ${s.submitted ? "bg-success" : "bg-secondary"}`}
+                              >
+                                {s.submitted ? "YES" : "NO"}
+                              </span>
+                            </td>
+                            <td className="small text-secondary">
+                              {s.submitted_at ? new Date(s.submitted_at).toLocaleString() : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : quotationsState.quotations.length === 0 ? (
+                    <p className="text-secondary small mb-0">No submitted quotations.</p>
+                  ) : (
+                    <table className="table table-dark table-sm mb-0">
+                      <thead>
+                        <tr className="text-secondary small">
+                          <th>Vendor</th>
+                          <th>Unit Price</th>
+                          <th>Total</th>
+                          <th>Lead Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {quotationsState.quotations.map((q) => (
+                          <tr key={q.id}>
+                            <td className="fw-semibold">{q.vendor_name}</td>
+                            <td>{q.unit_price}</td>
+                            <td className="text-accent fw-bold">{q.total_price}</td>
+                            <td>{q.lead_time_days} days</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Invitations & Criteria */}
+            <div className="col-lg-5">
+              <div className="surface-card rounded-4 p-4 mb-4">
+                <h5 className="fw-bold text-accent mb-3">
+                  Invited Vendors ({selected.invitations?.length || 0})
+                </h5>
+
+                {["DRAFT", "PUBLISHED"].includes(selected.status) && (
+                  <div className="input-group input-group-sm mb-3">
+                    <select
+                      className="form-select"
+                      value={inviteVendorId}
+                      onChange={(e) => setInviteVendorId(e.target.value)}
+                    >
+                      <option value="">Select APPROVED vendor...</option>
+                      {approvedVendors.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.legal_name} ({v.registration_number})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busy || !inviteVendorId}
+                      onClick={handleInvite}
+                      className="btn accent-btn"
+                    >
+                      Invite
+                    </button>
+                  </div>
+                )}
+
+                <div className="d-flex flex-column gap-2">
+                  {(selected.invitations || []).map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle d-flex align-items-center justify-content-between small"
+                    >
+                      <span>{inv.vendor_name}</span>
+                      {selected.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveInvite(inv.id)}
+                          className="btn btn-sm btn-link text-danger text-decoration-none p-0"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="surface-card rounded-4 p-4">
+                <h5 className="fw-bold text-accent mb-3">Criteria</h5>
+                <div className="d-flex flex-column gap-2 small">
+                  {(selected.criteria || []).map((c) => (
+                    <div
+                      key={c.id}
+                      className="d-flex justify-content-between p-2 px-3 rounded-3 bg-app border border-secondary-subtle"
+                    >
+                      <span>
+                        {c.name} <span className="text-secondary">({c.criterion_type})</span>
+                      </span>
+                      <strong className="text-accent">{c.weight}%</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </Sidebar>
+  );
+}
