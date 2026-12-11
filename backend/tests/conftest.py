@@ -52,6 +52,9 @@ def setup_test_schema() -> Generator[None, None, None]:
 @pytest.fixture(autouse=True)
 def isolate_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(settings, "CLOUDINARY_CLOUD_NAME", "")
+    monkeypatch.setattr(settings, "CLOUDINARY_API_KEY", "")
+    monkeypatch.setattr(settings, "CLOUDINARY_API_SECRET", "")
 
 
 @pytest.fixture(autouse=True)

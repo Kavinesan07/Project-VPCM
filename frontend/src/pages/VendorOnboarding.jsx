@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ApiError, apiRequest, downloadDocumentFile } from "../api";
+import {
+  ApiError,
+  apiRequest,
+  downloadDocumentFile,
+  validateAllowedUploadFile,
+} from "../api";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 
@@ -105,15 +110,7 @@ export default function VendorOnboarding() {
     }));
   };
 
-  const handleSaveDraft = async (e) => {
-    e.preventDefault();
-    if (!vendor || !isEditable) return;
-    setSaving(true);
-    setError("");
-    setSuccess("");
-    setStaleError(false);
-    setFieldErrors({});
-
+  const buildPatchPayload = () => {
     const payload = { version: vendor.version };
     const textFields = [
       "legal_name",
@@ -136,11 +133,44 @@ export default function VendorOnboarding() {
       payload.bank_account_number = form.bank_account_number.trim();
     }
     payload.declaration_accepted = form.declaration_accepted;
+    return payload;
+  };
+
+  const hasUnsavedChanges = () => {
+    if (!vendor) return false;
+    const textFields = [
+      "legal_name",
+      "registration_number",
+      "tax_id",
+      "organization_type",
+      "address_line",
+      "city",
+      "contact_name",
+      "business_email",
+      "phone",
+      "bank_name",
+    ];
+    for (const key of textFields) {
+      if (form[key].trim() !== (vendor[key] || "")) return true;
+    }
+    if (form.bank_account_number.trim() !== "") return true;
+    if (Boolean(form.declaration_accepted) !== Boolean(vendor.declaration_accepted)) return true;
+    return false;
+  };
+
+  const handleSaveDraft = async (e) => {
+    e.preventDefault();
+    if (!vendor || !isEditable) return;
+    setSaving(true);
+    setError("");
+    setSuccess("");
+    setStaleError(false);
+    setFieldErrors({});
 
     try {
       const updated = await apiRequest("/vendors/me", {
         method: "PATCH",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(buildPatchPayload()),
       });
       syncFromVendor(updated);
       setSuccess(`Draft saved (version ${updated.version}).`);
@@ -150,7 +180,11 @@ export default function VendorOnboarding() {
           setStaleError(true);
         }
         setFieldErrors(err.fieldErrors);
-        setError(err.message);
+        setError(
+          err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+        );
       } else {
         setError("Failed to save draft.");
       }
@@ -161,6 +195,11 @@ export default function VendorOnboarding() {
 
   const handleUploadDocument = async (docType, file) => {
     if (!file || !isEditable) return;
+    const clientErr = validateAllowedUploadFile(file);
+    if (clientErr) {
+      setError(clientErr);
+      return;
+    }
     setUploadingType(docType);
     setError("");
     setSuccess("");
@@ -170,11 +209,17 @@ export default function VendorOnboarding() {
     fd.append("file", file);
 
     try {
-      await apiRequest("/vendors/me/documents", {
+      const uploadedDoc = await apiRequest("/vendors/me/documents", {
         method: "POST",
         body: fd,
       });
-      await loadProfile();
+      // Update only documents list so unsaved form inputs are preserved
+      setVendor((prev) => {
+        if (!prev) return prev;
+        const otherDocs = (prev.documents || []).filter((d) => d.document_type !== docType);
+        return { ...prev, documents: [...otherDocs, uploadedDoc] };
+      });
+      setFieldErrors((prev) => ({ ...prev, documents: "" }));
       setSuccess(`${docType.replaceAll("_", " ")} uploaded.`);
     } catch (err) {
       setError(
@@ -194,14 +239,26 @@ export default function VendorOnboarding() {
     setSubmitting(true);
     setError("");
     setSuccess("");
+    setStaleError(false);
     setFieldErrors({});
 
     try {
+      if (hasUnsavedChanges()) {
+        const saved = await apiRequest("/vendors/me", {
+          method: "PATCH",
+          body: JSON.stringify(buildPatchPayload()),
+        });
+        syncFromVendor(saved);
+      }
+
       const updated = await apiRequest("/vendors/me/submit", { method: "POST" });
       syncFromVendor(updated);
       setSuccess("Vendor profile submitted for verification.");
     } catch (err) {
       if (err instanceof ApiError) {
+        if (err.code === "STALE_VERSION") {
+          setStaleError(true);
+        }
         setFieldErrors(err.fieldErrors);
         setError(
           err.details?.length
@@ -211,6 +268,7 @@ export default function VendorOnboarding() {
       } else {
         setError("Failed to submit profile.");
       }
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setSubmitting(false);
     }

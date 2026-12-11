@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { ApiError, apiRequest } from "../api";
+import {
+  ApiError,
+  apiRequest,
+  downloadQuotationFile,
+  validateAllowedUploadFile,
+} from "../api";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 
@@ -143,6 +148,11 @@ export default function InvitationsQuotations() {
 
   const handleUploadFile = async (file) => {
     if (!file || !quotation || isLocked) return;
+    const clientErr = validateAllowedUploadFile(file);
+    if (clientErr) {
+      setError(clientErr);
+      return;
+    }
     setBusy(true);
     setError("");
     setSuccess("");
@@ -265,8 +275,22 @@ export default function InvitationsQuotations() {
                 </div>
 
                 {quotation?.status === "SUBMITTED" && (
-                  <div className="alert alert-success small mb-3">
-                    Submitted at {new Date(quotation.submitted_at).toLocaleString()}. Quotation is locked.
+                  <div className="alert alert-success small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <span>
+                      Submitted at {new Date(quotation.submitted_at).toLocaleString()}. Quotation is locked.
+                    </span>
+                    {quotation.supporting_original_filename && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadQuotationFile(quotation.id, quotation.supporting_original_filename)
+                        }
+                        className="btn btn-sm btn-outline-light"
+                      >
+                        <i className="bi bi-download me-1"></i>
+                        {quotation.supporting_original_filename}
+                      </button>
+                    )}
                   </div>
                 )}
 

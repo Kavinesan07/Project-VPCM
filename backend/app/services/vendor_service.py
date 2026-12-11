@@ -1,17 +1,11 @@
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.exceptions import AppError
-from app.core.jurisdiction import (
-    ALLOWED_DOCUMENT_TYPES,
-    MAX_DOCUMENT_BYTES,
-    mask_bank_account,
-)
+from app.core.jurisdiction import mask_bank_account
 from app.dbmodel.base import utc_now
 from app.dbmodel.enums import DocumentDecision, DocumentType, UserRole, VendorStatus
 from app.dbmodel.models import AuditLog, User, Vendor, VendorDocument, VendorVersion
@@ -21,6 +15,12 @@ from app.schemas.vendor import (
     VendorPatchRequest,
     VerificationApproveRequest,
     VerificationCommentRequest,
+)
+from app.services.storage_service import (
+    delete_document_best_effort,
+    read_document_bytes,
+    save_document,
+    validate_upload_file,
 )
 
 # Explicit state machine (§6)
@@ -224,37 +224,8 @@ def upload_vendor_document(
             message=f"Documents cannot be uploaded while vendor is in status {vendor.status}.",
         )
 
-    ext = Path(original_filename or "").suffix.lower()
-    if ext not in ALLOWED_DOCUMENT_TYPES:
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="Document upload failed.",
-            details=[{"field": "file", "message": "Only PDF, PNG, and JPG files are allowed."}],
-        )
-
-    if len(content) == 0 or len(content) > MAX_DOCUMENT_BYTES:
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="Document upload failed.",
-            details=[{"field": "file", "message": "File size must be between 1 byte and 5 MB."}],
-        )
-
-    content_type, magic_prefix = ALLOWED_DOCUMENT_TYPES[ext]
-    if not content.startswith(magic_prefix):
-        raise AppError(
-            status_code=422,
-            code="VALIDATION_ERROR",
-            message="Document upload failed.",
-            details=[{"field": "file", "message": "File content does not match its extension."}],
-        )
-
-    upload_dir = Path(settings.UPLOAD_DIR)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored_filename = f"{uuid4().hex}{ext}"
-    file_path = upload_dir / stored_filename
-    file_path.write_bytes(content)
+    ext, content_type = validate_upload_file(original_filename, content)
+    stored_ref = save_document(ext, content, subfolder="vendors")
 
     try:
         previous_docs = list(
@@ -274,7 +245,7 @@ def upload_vendor_document(
             vendor_id=vendor.id,
             document_type=document_type.value,
             original_filename=Path(original_filename).name[:255],
-            stored_filename=stored_filename,
+            stored_filename=stored_ref,
             content_type=content_type,
             file_size=len(content),
             is_current=True,
@@ -301,8 +272,7 @@ def upload_vendor_document(
         return doc
     except Exception:
         db.rollback()
-        if file_path.exists():
-            file_path.unlink(missing_ok=True)
+        delete_document_best_effort(stored_ref)
         raise
 
 
@@ -433,7 +403,7 @@ def list_vendor_versions(db: Session, viewer: User, vendor_id: int) -> list[Vend
     )
 
 
-def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[VendorDocument, Path]:
+def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[VendorDocument, bytes]:
     doc = db.get(VendorDocument, doc_id)
     if doc is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="Document not found.")
@@ -441,9 +411,7 @@ def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[V
     if viewer.role == UserRole.VENDOR.value and viewer.vendor_id != doc.vendor_id:
         raise AppError(status_code=404, code="NOT_FOUND", message="Document not found.")
 
-    file_path = Path(settings.UPLOAD_DIR) / doc.stored_filename
-    if not file_path.is_file():
-        raise AppError(status_code=404, code="NOT_FOUND", message="Document file not found.")
+    content = read_document_bytes(doc.stored_filename)
 
     db.add(
         AuditLog(
@@ -455,7 +423,7 @@ def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[V
         )
     )
     db.commit()
-    return doc, file_path
+    return doc, content
 
 
 def start_verification(db: Session, officer: User, vendor_id: int) -> VendorOut:

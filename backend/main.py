@@ -17,3 +17,4 @@ def check_db_connection() -> None:
 if __name__ == "__main__":
     check_db_connection()
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+

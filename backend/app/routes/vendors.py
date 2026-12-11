@@ -1,5 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_roles
@@ -129,12 +128,12 @@ def download_document(
         require_roles(UserRole.VENDOR, UserRole.VERIFICATION_OFFICER)
     ),
     db: Session = Depends(get_db),
-) -> FileResponse:
-    doc, file_path = vendor_service.get_document_for_download(db, current_user, doc_id)
-    return FileResponse(
-        path=file_path,
+) -> Response:
+    doc, content = vendor_service.get_document_for_download(db, current_user, doc_id)
+    return Response(
+        content=content,
         media_type=doc.content_type,
-        filename=doc.original_filename,
+        headers={"Content-Disposition": f'attachment; filename="{doc.original_filename}"'},
     )
 
 

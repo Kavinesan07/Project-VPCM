@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_roles
@@ -79,6 +79,30 @@ async def upload_quotation_file(
     content = await file.read()
     return quotation_service.upload_quotation_supporting_file(
         db, current_user, quotation_id, file.filename or "", content
+    )
+
+
+@router.get("/quotations/{quotation_id}/file/download")
+def download_quotation_file(
+    quotation_id: int,
+    current_user: User = Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.PROCUREMENT_OFFICER,
+            UserRole.APPROVER,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> Response:
+    q, content = quotation_service.get_quotation_file_for_download(
+        db, current_user, quotation_id
+    )
+    filename = q.supporting_original_filename or "supporting_file"
+    media_type = q.supporting_content_type or "application/octet-stream"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
