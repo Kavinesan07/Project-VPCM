@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import settings
 from app.core.jurisdiction import mask_bank_account
 from app.core.security import hash_password
-from app.dbmodel import models  # noqa: F401 - register all tables on Base.metadata
+from app.dbmodel import models 
 from app.dbmodel.base import Base
 from app.dbmodel.enums import (
     DocumentDecision,
@@ -90,7 +90,7 @@ def _seed_vendor(
         bank_account_number=bank_account,
         declaration_accepted=is_approved,
         declaration_version="v1" if is_approved else None,
-        declaration_accepted_at=now if is_approved else None,
+        declaration_accepted_at=now if is_approved else None,   
         status=status.value,
         verifier_id=verifier.id if (is_approved and verifier) else None,
         version=1,

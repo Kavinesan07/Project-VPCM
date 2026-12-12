@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -7,12 +8,14 @@ from sqlalchemy.orm import Session
 from app.core.clock import now_utc
 from app.core.exceptions import AppError
 from app.core.jurisdiction import round_money
-from app.dbmodel.enums import QuotationStatus, RequirementStatus, UserRole
+from app.dbmodel.enums import CriterionType, QuotationStatus, RequirementStatus, UserRole
 from app.dbmodel.models import (
     AuditLog,
+    EvaluationCriterion,
     Invitation,
     Purchase,
     Quotation,
+    QuotationScore,
     Requirement,
     User,
     Vendor,
@@ -23,10 +26,11 @@ from app.services.storage_service import (
     save_document,
     validate_upload_file,
 )
-from app.schemas.quotation import (   
+from app.schemas.quotation import (
     QuotationCreateRequest,
     QuotationOut,
     QuotationPatchRequest,
+    QuotationScoreOut,
     RequirementQuotationsResponse,
     SealedSubmissionStatusOut,
     VendorInvitationOut,
@@ -42,8 +46,32 @@ OPEN_AFTER_CLOSE_STATUSES = {
 }
 
 
-def _to_quotation_out(db: Session, q: Quotation) -> QuotationOut:
+def _to_quotation_out(
+    db: Session, q: Quotation, *, include_scores: bool = False
+) -> QuotationOut:
     vendor = db.get(Vendor, q.vendor_id)
+    scores_out: list[QuotationScoreOut] = []
+    if include_scores:
+        rows = db.execute(
+            select(QuotationScore, EvaluationCriterion)
+            .join(EvaluationCriterion, EvaluationCriterion.id == QuotationScore.criterion_id)
+            .where(QuotationScore.quotation_id == q.id)
+            .order_by(EvaluationCriterion.id.asc())
+        ).all()
+        scores_out = [
+            QuotationScoreOut(
+                id=s.id,
+                criterion_id=s.criterion_id,
+                criterion_name=c.name,
+                weight=c.weight,
+                score=s.score,
+                justification=s.justification,
+                scored_by=s.scored_by,
+                updated_at=s.updated_at,
+            )
+            for s, c in rows
+        ]
+
     return QuotationOut(
         id=q.id,
         invitation_id=q.invitation_id,
@@ -58,10 +86,62 @@ def _to_quotation_out(db: Session, q: Quotation) -> QuotationOut:
         technical_response=q.technical_response,
         supporting_original_filename=q.supporting_original_filename,
         status=q.status,
+        price_score=q.price_score if include_scores else None,
+        weighted_total=q.weighted_total if include_scores else None,
+        scores=scores_out,
         submitted_at=q.submitted_at,
         created_at=q.created_at,
         updated_at=q.updated_at,
     )
+
+
+def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
+    criteria = list(
+        db.scalars(
+            select(EvaluationCriterion).where(
+                EvaluationCriterion.requirement_id == requirement_id
+            )
+        ).all()
+    )
+    submitted_quotes = list(
+        db.scalars(
+            select(Quotation).where(
+                Quotation.requirement_id == requirement_id,
+                Quotation.status == QuotationStatus.SUBMITTED.value,
+            )
+        ).all()
+    )
+    if not submitted_quotes:
+        return
+
+    lowest_total = min(q.total_price for q in submitted_quotes)
+    price_criterion = next(
+        (c for c in criteria if c.criterion_type == CriterionType.PRICE.value), None
+    )
+    manual_criteria = [
+        c for c in criteria if c.criterion_type == CriterionType.MANUAL.value
+    ]
+
+    for q in submitted_quotes:
+        q.price_score = round_money((Decimal("10") * lowest_total) / q.total_price)
+        score_rows = list(
+            db.scalars(
+                select(QuotationScore).where(QuotationScore.quotation_id == q.id)
+            ).all()
+        )
+        scores_by_cid = {s.criterion_id: s.score for s in score_rows}
+
+        if price_criterion is not None and all(
+            mc.id in scores_by_cid for mc in manual_criteria
+        ):
+            weighted = (q.price_score / Decimal("10")) * Decimal(price_criterion.weight)
+            for mc in manual_criteria:
+                weighted += (Decimal(scores_by_cid[mc.id]) / Decimal("10")) * Decimal(
+                    mc.weight
+                )
+            q.weighted_total = round_money(weighted)
+        else:
+            q.weighted_total = None
 
 
 def _validate_quotation_terms(
@@ -426,7 +506,7 @@ def list_requirement_quotations(
         return RequirementQuotationsResponse(
             sealed=False,
             submissions=[],
-            quotations=[_to_quotation_out(db, q) for q in quotes],
+            quotations=[_to_quotation_out(db, q, include_scores=True) for q in quotes],
         )
 
     return RequirementQuotationsResponse(sealed=False, submissions=[], quotations=[])
@@ -480,6 +560,7 @@ def close_quotations(
     from_status = req.status
     req.status = target_status
     req.closed_at = now
+    recalculate_requirement_scores(db, req.id)
     db.add(
         AuditLog(
             actor_id=officer.id,
