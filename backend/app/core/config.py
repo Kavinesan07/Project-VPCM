@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +15,7 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     APP_CURRENCY: str = "USD"
+    APPROVAL_SINGLE_LIMIT: Decimal = Decimal("100000.00")
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     UPLOAD_DIR: str = "uploads"
     CLOUDINARY_CLOUD_NAME: str = ""

@@ -72,6 +72,17 @@ class QuotationPatchRequest(StrictRequestModel):
         return self
 
 
+class QuotationScoreOut(ORMResponseModel):
+    id: int
+    criterion_id: int
+    criterion_name: str | None = None
+    weight: int | None = None
+    score: int
+    justification: str
+    scored_by: int
+    updated_at: datetime
+
+
 class QuotationOut(ORMResponseModel):
     id: int
     invitation_id: int
@@ -86,6 +97,9 @@ class QuotationOut(ORMResponseModel):
     technical_response: str
     supporting_original_filename: str | None = None
     status: str
+    price_score: Decimal | None = None
+    weighted_total: Decimal | None = None
+    scores: list[QuotationScoreOut] = Field(default_factory=list)
     submitted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

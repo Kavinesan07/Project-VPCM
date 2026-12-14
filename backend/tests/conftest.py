@@ -80,7 +80,11 @@ def db() -> Generator[Session, None, None]:
 @pytest.fixture()
 def client(db: Session) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
-        yield db
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
