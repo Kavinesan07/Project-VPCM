@@ -20,7 +20,7 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
 def create_access_token(user_id: int) -> str:
     now = datetime.now(timezone.utc)
     payload = {
-        "sub": str(user_id),  # §8: token contains user ID only
+        "sub": str(user_id),  
         "iat": now,
         "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     }

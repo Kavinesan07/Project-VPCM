@@ -1,0 +1,374 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { ApiError, apiRequest } from "../api";
+import Sidebar from "../components/Sidebar";
+import StatusBadge from "../components/StatusBadge";
+import { useAuth } from "../context/useAuth";
+
+const STATUS_FILTERS = ["ALL", "PENDING_APPROVAL", "APPROVED", "REJECTED"];
+
+export default function Approvals() {
+  const { user } = useAuth();
+  const isApprover = user?.role === "APPROVER";
+  const isOfficer = user?.role === "PROCUREMENT_OFFICER";
+
+  const [statusFilter, setStatusFilter] = useState(
+    isApprover ? "PENDING_APPROVAL" : isOfficer ? "APPROVED" : "ALL"
+  );
+  const [purchases, setPurchases] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [comment, setComment] = useState("");
+  const [poNotes, setPoNotes] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const applyPurchases = useCallback((res) => {
+    const list = res.items || [];
+    setPurchases(list);
+    setSelected((prev) =>
+      prev ? list.find((item) => item.id === prev.id) || list[0] || null : list[0] || null
+    );
+  }, []);
+
+  const loadPurchases = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const qs =
+        !isApprover && statusFilter !== "ALL" ? `&status=${statusFilter}` : "";
+      const res = await apiRequest(`/purchases?page=1&page_size=50${qs}`);
+      applyPurchases(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load purchases.");
+    } finally {
+      setLoading(false);
+    }
+  }, [applyPurchases, isApprover, statusFilter]);
+
+  useEffect(() => {
+    let active = true;
+    const qs =
+      !isApprover && statusFilter !== "ALL" ? `&status=${statusFilter}` : "";
+    apiRequest(`/purchases?page=1&page_size=50${qs}`)
+      .then((res) => {
+        if (active) {
+          setError("");
+          applyPurchases(res);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof ApiError ? err.message : "Failed to load purchases.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyPurchases, isApprover, statusFilter]);
+
+  const handleDecision = async (action) => {
+    if (!selected) return;
+    if (comment.trim().length < 10) {
+      setError("Approval or rejection comment must be at least 10 characters.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const updated = await apiRequest(`/purchases/${selected.id}/${action}`, {
+        method: "POST",
+        body: JSON.stringify({ comment: comment.trim() }),
+      });
+      setComment("");
+      setSuccess(
+        `Purchase #${updated.id} updated (${updated.status}, ${updated.approvals_received}/${updated.required_approvals} approvals).`
+      );
+      await loadPurchases();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+          : `Failed to ${action} purchase.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleIssuePo = async (e) => {
+    e.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const body = poNotes.trim() ? { notes: poNotes.trim() } : {};
+      const po = await apiRequest(`/purchases/${selected.id}/purchase-order`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setPoNotes("");
+      setSuccess(`Purchase Order ${po.po_number} issued successfully.`);
+      await loadPurchases();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to issue Purchase Order.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const alreadyDecidedByMe = Boolean(
+    selected?.approvals?.some((ap) => ap.approver_id === user?.id)
+  );
+
+  return (
+    <Sidebar>
+      <div className="container-fluid px-0">
+        <div className="surface-card rounded-4 p-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+          <div>
+            <h3 className="fw-bold mb-1">
+              {isApprover ? "Approval Queue" : "Purchase Recommendations & PO Issuance"}
+            </h3>
+            <p className="text-secondary small mb-0">
+              {isApprover
+                ? `Showing pending purchases within your limit (${
+                    user?.approval_limit ? `USD ${Number(user.approval_limit).toLocaleString()}` : "Not set"
+                  }).`
+                : "Track purchase approval progress and issue Purchase Orders for approved recommendations."}
+            </p>
+          </div>
+          {!isApprover && (
+            <div className="d-flex flex-wrap gap-2">
+              {STATUS_FILTERS.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`btn btn-sm rounded-pill px-3 ${
+                    statusFilter === st ? "accent-btn" : "btn-outline-secondary"
+                  }`}
+                >
+                  {st.replaceAll("_", " ")}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {error && <div className="alert alert-danger mb-3">{error}</div>}
+        {success && <div className="alert alert-success mb-3">{success}</div>}
+
+        <div className="row g-4">
+          <div className="col-lg-5">
+            <div className="surface-card rounded-4 p-3">
+              <div className="d-flex justify-content-between align-items-center mb-3 px-1">
+                <h6 className="fw-bold mb-0">Recommendations ({purchases.length})</h6>
+                <button
+                  type="button"
+                  onClick={loadPurchases}
+                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                >
+                  Refresh
+                </button>
+              </div>
+
+              {loading ? (
+                <div className="text-center py-4">
+                  <div className="spinner-border text-accent" />
+                </div>
+              ) : purchases.length === 0 ? (
+                <p className="text-secondary small text-center py-4 mb-0">
+                  No purchase recommendations found for this filter.
+                </p>
+              ) : (
+                <div className="d-flex flex-column gap-2">
+                  {purchases.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSelected(p);
+                        setError("");
+                        setSuccess("");
+                      }}
+                      className={`text-start p-3 rounded-3 border bg-app ${
+                        selected?.id === p.id ? "border-warning" : "border-secondary-subtle"
+                      }`}
+                    >
+                      <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
+                        <span className="fw-semibold text-light">
+                          {p.requirement_title || `Requirement #${p.requirement_id}`}
+                        </span>
+                        <StatusBadge status={p.status} />
+                      </div>
+                      <div className="small text-secondary mb-1">
+                        Vendor: <span className="text-light">{p.vendor_name || `#${p.vendor_id}`}</span>
+                      </div>
+                      <div className="d-flex justify-content-between small">
+                        <span className="text-accent fw-bold">
+                          {p.currency} {Number(p.amount).toLocaleString()}
+                        </span>
+                        <span className="text-secondary">
+                          Approvals: {p.approvals_received}/{p.required_approvals}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="col-lg-7">
+            {!selected ? (
+              <div className="surface-card rounded-4 p-5 text-center text-secondary">
+                Select a purchase recommendation to inspect details.
+              </div>
+            ) : (
+              <div className="surface-card rounded-4 p-4">
+                <div className="d-flex justify-content-between align-items-start gap-2 mb-3">
+                  <div>
+                    <h4 className="fw-bold mb-1">
+                      Purchase #{selected.id} —{" "}
+                      {selected.requirement_title || `Requirement #${selected.requirement_id}`}
+                    </h4>
+                    <div className="small text-secondary">
+                      Recommended Vendor: <strong className="text-light">{selected.vendor_name}</strong>
+                    </div>
+                  </div>
+                  <StatusBadge status={selected.status} />
+                </div>
+
+                <div className="row g-2 small p-3 rounded-3 bg-app border border-secondary-subtle mb-3">
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Total Amount:</span>{" "}
+                    <strong className="text-accent">
+                      {selected.currency} {Number(selected.amount).toLocaleString()}
+                    </strong>
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Approval Rule:</span>{" "}
+                    {selected.approvals_received} / {selected.required_approvals} required
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Quotation ID:</span> #{selected.quotation_id}
+                  </div>
+                  <div className="col-sm-6">
+                    <span className="text-secondary">Purchase Order:</span>{" "}
+                    {selected.purchase_order_id ? (
+                      <Link to="/purchase-orders" className="text-accent fw-semibold">
+                        Issued (PO #{selected.purchase_order_id})
+                      </Link>
+                    ) : (
+                      "Not issued yet"
+                    )}
+                  </div>
+                  {selected.recommendation_reason && (
+                    <div className="col-12 mt-2 pt-2 border-top border-secondary-subtle">
+                      <span className="text-secondary">Recommendation Reason:</span>{" "}
+                      {selected.recommendation_reason}
+                    </div>
+                  )}
+                </div>
+
+                <h6 className="fw-bold text-accent mb-2">Approval History</h6>
+                {selected.approvals?.length ? (
+                  <div className="d-flex flex-column gap-2 mb-4">
+                    {selected.approvals.map((ap) => (
+                      <div
+                        key={ap.id}
+                        className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle small"
+                      >
+                        <div className="d-flex justify-content-between align-items-center mb-1">
+                          <strong>{ap.approver_name || `Approver #${ap.approver_id}`}</strong>
+                          <StatusBadge status={ap.decision} />
+                        </div>
+                        <div className="text-secondary">{ap.comment}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="small text-secondary mb-4">No approval decisions recorded yet.</p>
+                )}
+
+                {isApprover && selected.status === "PENDING_APPROVAL" && (
+                  <div className="pt-3 border-top border-secondary-subtle">
+                    {alreadyDecidedByMe ? (
+                      <div className="alert alert-info mb-0 small">
+                        You have already recorded your decision on this purchase. Waiting for second approver.
+                      </div>
+                    ) : (
+                      <>
+                        <label className="form-label small fw-semibold">
+                          Decision Comment (10–1000 chars)
+                        </label>
+                        <textarea
+                          rows={3}
+                          className="form-control mb-3"
+                          placeholder="Enter justification for approval or rejection..."
+                          value={comment}
+                          onChange={(e) => setComment(e.target.value)}
+                        />
+                        <div className="d-flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDecision("approve")}
+                            className="btn btn-success rounded-pill px-4"
+                          >
+                            {busy ? "Processing..." : "Approve Purchase"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDecision("reject")}
+                            className="btn btn-outline-danger rounded-pill px-4"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {isOfficer &&
+                  selected.status === "APPROVED" &&
+                  !selected.purchase_order_id && (
+                    <form
+                      onSubmit={handleIssuePo}
+                      className="pt-3 border-top border-secondary-subtle"
+                    >
+                      <h6 className="fw-bold text-accent mb-2">Issue Purchase Order</h6>
+                      <textarea
+                        rows={2}
+                        className="form-control mb-3"
+                        placeholder="Optional PO delivery/billing notes..."
+                        value={poNotes}
+                        onChange={(e) => setPoNotes(e.target.value)}
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="btn accent-btn rounded-pill px-4"
+                      >
+                        {busy ? "Issuing..." : "Issue Purchase Order"}
+                      </button>
+                    </form>
+                  )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </Sidebar>
+  );
+}
