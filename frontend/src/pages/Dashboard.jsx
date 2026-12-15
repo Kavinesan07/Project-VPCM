@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiRequest } from "../api";
 import Sidebar from "../components/Sidebar";
 import { useAuth } from "../context/useAuth";
 import { rolePages } from "../data/navigation";
@@ -37,6 +38,23 @@ export default function Dashboard() {
   const role = user?.role || "VENDOR";
   const roleInfo = ROLE_SUMMARIES[role] || ROLE_SUMMARIES.VENDOR;
   const quickLinks = (rolePages[role] || []).filter((item) => item.path !== "/dashboard");
+  const [liveCounts, setLiveCounts] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest("/dashboard")
+      .then((res) => {
+        if (active) setLiveCounts(res?.counts || null);
+      })
+      .catch(() => {
+        if (active) setLiveCounts(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const metricEntries = liveCounts ? Object.entries(liveCounts) : [];
 
   return (
     <Sidebar>
@@ -138,6 +156,28 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* Live Role Metrics */}
+        {metricEntries.length > 0 && (
+          <div className="surface-card rounded-4 p-4 mb-4">
+            <div className="d-flex align-items-center justify-content-between mb-3">
+              <h5 className="fw-bold mb-0">Live Overview</h5>
+              <span className="text-accent small fw-semibold">Real-time DB counts</span>
+            </div>
+            <div className="row g-3">
+              {metricEntries.map(([key, val]) => (
+                <div className="col-6 col-md-4 col-lg-3" key={key}>
+                  <div className="p-3 rounded-3 bg-app border border-secondary-subtle h-100">
+                    <div className="text-secondary small text-capitalize">
+                      {key.replaceAll("_", " ")}
+                    </div>
+                    <div className="fw-bold fs-4 text-accent mt-1">{String(val)}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Quick Actions + Account Details */}
         <div className="row g-4">

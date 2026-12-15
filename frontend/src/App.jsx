@@ -1,28 +1,17 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
-import Sidebar from "./components/Sidebar";
 import { AuthProvider } from "./context/AuthContext";
+import Admin from "./pages/Admin";
+import Approvals from "./pages/Approvals";
 import Dashboard from "./pages/Dashboard";
 import InvitationsQuotations from "./pages/InvitationsQuotations";
 import Login from "./pages/Login";
+import PurchaseOrders from "./pages/PurchaseOrders";
 import Register from "./pages/Register";
 import Requirements from "./pages/Requirements";
 import VendorDirectory from "./pages/VendorDirectory";
 import VendorOnboarding from "./pages/VendorOnboarding";
 import VerificationQueue from "./pages/VerificationQueue";
-
-function ModulePlaceholder({ title }) {
-  return (
-    <Sidebar>
-      <div className="card surface-card shadow-sm rounded-4 p-4">
-        <h3 className="fw-bold mb-2">{title}</h3>
-        <p className="text-secondary mb-0">
-          This module will be connected as its backend endpoints are implemented.
-        </p>
-      </div>
-    </Sidebar>
-  );
-}
 
 function App() {
   return (
@@ -84,7 +73,7 @@ function App() {
             path="/approvals"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Approval Queue" />
+                <Approvals />
               </ProtectedRoute>
             }
           />
@@ -92,7 +81,7 @@ function App() {
             path="/purchase-orders"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Purchase Orders" />
+                <PurchaseOrders />
               </ProtectedRoute>
             }
           />
@@ -100,7 +89,7 @@ function App() {
             path="/admin"
             element={
               <ProtectedRoute>
-                <ModulePlaceholder title="Admin & Audit Log" />
+                <Admin />
               </ProtectedRoute>
             }
           />

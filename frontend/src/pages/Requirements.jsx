@@ -43,6 +43,10 @@ export default function Requirements() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [inviteVendorId, setInviteVendorId] = useState("");
   const [cancelReason, setCancelReason] = useState("");
+  const [scoringQuote, setScoringQuote] = useState(null);
+  const [manualScores, setManualScores] = useState({});
+  const [recommendQuotationId, setRecommendQuotationId] = useState("");
+  const [recommendReason, setRecommendReason] = useState("");
   const [mode, setMode] = useState("LIST"); // LIST | FORM | DETAIL
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -105,11 +109,17 @@ export default function Requirements() {
       const detail = await apiRequest(`/requirements/${reqId}`);
       setSelected(detail);
       setCancelReason("");
+      setScoringQuote(null);
+      setManualScores({});
+      setRecommendReason("");
       if (detail.status !== "DRAFT" && detail.status !== "CANCELLED") {
         const qRes = await apiRequest(`/requirements/${reqId}/quotations`);
         setQuotationsState(qRes);
+        const firstQ = qRes.quotations?.[0];
+        setRecommendQuotationId(firstQ ? String(firstQ.id) : "");
       } else {
         setQuotationsState(null);
+        setRecommendQuotationId("");
       }
       setMode("DETAIL");
     } catch (err) {
@@ -290,6 +300,92 @@ export default function Requirements() {
             ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
             : err.message
           : `Failed to ${action}.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const manualCriteria = (selected?.criteria || []).filter(
+    (c) => c.criterion_type === "MANUAL"
+  );
+
+  const openScorePanel = (q) => {
+    const initial = {};
+    for (const c of manualCriteria) {
+      const existing = (q.scores || []).find((s) => s.criterion_id === c.id);
+      initial[c.id] = {
+        score: existing ? String(existing.score) : "7",
+        justification: existing ? existing.justification : "",
+      };
+    }
+    setManualScores(initial);
+    setScoringQuote(q);
+    setError("");
+    setSuccess("");
+  };
+
+  const handleSaveScores = async (e) => {
+    e.preventDefault();
+    if (!selected || !scoringQuote) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const scoresPayload = manualCriteria.map((c) => ({
+        criterion_id: c.id,
+        score: Number(manualScores[c.id]?.score ?? 0),
+        justification: (manualScores[c.id]?.justification || "").trim(),
+      }));
+      await apiRequest(
+        `/requirements/${selected.id}/quotations/${scoringQuote.id}/scores`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ scores: scoresPayload }),
+        }
+      );
+      await openDetail(selected.id);
+      setSuccess(`Saved evaluation scores for ${scoringQuote.vendor_name}.`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+          : "Failed to save scores."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecommend = async (e) => {
+    e.preventDefault();
+    if (!selected || !recommendQuotationId) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const body = { quotation_id: Number(recommendQuotationId) };
+      if (recommendReason.trim()) {
+        body.recommendation_reason = recommendReason.trim();
+      }
+      const purchase = await apiRequest(`/requirements/${selected.id}/recommend`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      await refreshList();
+      await openDetail(selected.id);
+      setSuccess(
+        `Recommended quotation #${purchase.quotation_id} (${purchase.currency} ${purchase.amount}). Approvals required: ${purchase.required_approvals}.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.details?.length
+            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
+            : err.message
+          : "Failed to recommend quotation."
       );
     } finally {
       setBusy(false);
@@ -727,43 +823,197 @@ export default function Requirements() {
                   ) : quotationsState.quotations.length === 0 ? (
                     <p className="text-secondary small mb-0">No submitted quotations.</p>
                   ) : (
-                    <table className="table table-dark table-sm mb-0">
-                      <thead>
-                        <tr className="text-secondary small">
-                          <th>Vendor</th>
-                          <th>Unit Price</th>
-                          <th>Total</th>
-                          <th>Lead Time</th>
-                          <th>File</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {quotationsState.quotations.map((q) => (
-                          <tr key={q.id}>
-                            <td className="fw-semibold">{q.vendor_name}</td>
-                            <td>{q.unit_price}</td>
-                            <td className="text-accent fw-bold">{q.total_price}</td>
-                            <td>{q.lead_time_days} days</td>
-                            <td>
-                              {q.supporting_original_filename ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    downloadQuotationFile(q.id, q.supporting_original_filename)
-                                  }
-                                  className="btn btn-sm btn-outline-secondary"
+                    <>
+                      <div className="table-responsive">
+                        <table className="table table-dark table-sm align-middle mb-0">
+                          <thead>
+                            <tr className="text-secondary small">
+                              <th>Vendor</th>
+                              <th>Unit Price</th>
+                              <th>Total</th>
+                              <th>Lead Time</th>
+                              <th>Price Score</th>
+                              <th>Weighted</th>
+                              <th>File</th>
+                              {selected.status === "UNDER_EVALUATION" && <th>Action</th>}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {quotationsState.quotations.map((q) => (
+                              <tr key={q.id}>
+                                <td>
+                                  <div className="fw-semibold">{q.vendor_name}</div>
+                                  <div className="text-secondary small">
+                                    Valid until {q.valid_until}
+                                  </div>
+                                </td>
+                                <td>{q.unit_price}</td>
+                                <td className="text-accent fw-bold">{q.total_price}</td>
+                                <td>{q.lead_time_days} d</td>
+                                <td>{q.price_score ?? "—"}</td>
+                                <td className="fw-bold text-info">
+                                  {q.weighted_total ?? "—"}
+                                </td>
+                                <td>
+                                  {q.supporting_original_filename ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        downloadQuotationFile(
+                                          q.id,
+                                          q.supporting_original_filename
+                                        )
+                                      }
+                                      className="btn btn-sm btn-outline-secondary"
+                                    >
+                                      <i className="bi bi-download me-1"></i>
+                                      File
+                                    </button>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                                {selected.status === "UNDER_EVALUATION" && (
+                                  <td>
+                                    <button
+                                      type="button"
+                                      onClick={() => openScorePanel(q)}
+                                      className="btn btn-sm btn-outline-warning rounded-pill px-3"
+                                    >
+                                      {q.scores?.length ? "Edit Scores" : "Score"}
+                                    </button>
+                                  </td>
+                                )}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {scoringQuote && selected.status === "UNDER_EVALUATION" && (
+                        <form
+                          onSubmit={handleSaveScores}
+                          className="mt-4 p-3 rounded-3 bg-app border border-warning-subtle"
+                        >
+                          <div className="d-flex justify-content-between align-items-center mb-2">
+                            <h6 className="fw-bold text-accent mb-0">
+                              Score Manual Criteria — {scoringQuote.vendor_name}
+                            </h6>
+                            <button
+                              type="button"
+                              onClick={() => setScoringQuote(null)}
+                              className="btn btn-sm btn-link text-secondary text-decoration-none p-0"
+                            >
+                              Close
+                            </button>
+                          </div>
+                          <p className="small text-secondary mb-3">
+                            <strong>Technical Response:</strong>{" "}
+                            {scoringQuote.technical_response}
+                          </p>
+                          <div className="d-flex flex-column gap-3 mb-3">
+                            {manualCriteria.map((c) => (
+                              <div key={c.id} className="row g-2 align-items-start">
+                                <div className="col-md-4">
+                                  <div className="small fw-semibold">
+                                    {c.name} ({c.weight}%)
+                                  </div>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="10"
+                                    required
+                                    className="form-control form-control-sm mt-1"
+                                    value={manualScores[c.id]?.score ?? "7"}
+                                    onChange={(e) =>
+                                      setManualScores((prev) => ({
+                                        ...prev,
+                                        [c.id]: {
+                                          ...prev[c.id],
+                                          score: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                  />
+                                  <div className="form-text text-secondary">0–10</div>
+                                </div>
+                                <div className="col-md-8">
+                                  <label className="small text-secondary">
+                                    Justification (10–500 chars)
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    required
+                                    className="form-control form-control-sm"
+                                    value={manualScores[c.id]?.justification ?? ""}
+                                    onChange={(e) =>
+                                      setManualScores((prev) => ({
+                                        ...prev,
+                                        [c.id]: {
+                                          ...prev[c.id],
+                                          justification: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="btn btn-sm accent-btn rounded-pill px-4"
+                          >
+                            {busy ? "Saving..." : "Save Scores"}
+                          </button>
+                        </form>
+                      )}
+
+                      {selected.status === "UNDER_EVALUATION" &&
+                        quotationsState.quotations.every((q) => q.weighted_total !== null) && (
+                          <form
+                            onSubmit={handleRecommend}
+                            className="mt-4 p-3 rounded-3 bg-app border border-secondary-subtle"
+                          >
+                            <h6 className="fw-bold text-accent mb-2">
+                              Recommend Winning Quotation
+                            </h6>
+                            <div className="row g-2 mb-2">
+                              <div className="col-12">
+                                <select
+                                  className="form-select form-select-sm"
+                                  value={recommendQuotationId}
+                                  onChange={(e) => setRecommendQuotationId(e.target.value)}
                                 >
-                                  <i className="bi bi-download me-1"></i>
-                                  File
-                                </button>
-                              ) : (
-                                "—"
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                                  {quotationsState.quotations.map((q) => (
+                                    <option key={q.id} value={q.id}>
+                                      {q.vendor_name} — {selected.currency} {q.total_price} (Score:{" "}
+                                      {q.weighted_total})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="col-12">
+                                <textarea
+                                  rows={2}
+                                  className="form-control form-control-sm"
+                                  placeholder="Recommendation reason (optional for top score; required 30–1000 chars if selecting a lower-scoring quote)"
+                                  value={recommendReason}
+                                  onChange={(e) => setRecommendReason(e.target.value)}
+                                />
+                              </div>
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="btn btn-sm accent-btn rounded-pill px-4"
+                            >
+                              {busy ? "Submitting..." : "Recommend for Approval"}
+                            </button>
+                          </form>
+                        )}
+                    </>
                   )}
                 </div>
               )}
