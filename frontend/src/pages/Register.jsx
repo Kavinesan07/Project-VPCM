@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import { useAuth } from "../context/useAuth";
+import BrandLogo from "../components/BrandLogo";
+import Footer from "../components/Footer";
 
 export default function Register() {
   const { registerVendor } = useAuth();
@@ -100,18 +102,14 @@ export default function Register() {
     formData.password === formData.confirmPassword;
 
   return (
-    <div className="hero-section min-vh-100 d-flex align-items-center justify-content-center p-4">
-      <div
-        className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1"
-        style={{ maxWidth: 480 }}
-      >
-        <div className="d-flex justify-content-between align-items-center mb-3">
-          <div className="d-flex align-items-center gap-2">
-            <div className="brand-icon rounded-3 d-grid align-items-center justify-content-center fs-5">
-              <i className="bi bi-buildings-fill"></i>
-            </div>
-            <span className="brand-text fs-4 fw-bold">VPCM</span>
-          </div>
+    <div className="hero-section min-vh-100 d-flex flex-column position-relative">
+      <div className="flex-grow-1 d-flex align-items-center justify-content-center p-4">
+        <div
+          className="card surface-card shadow-lg rounded-4 p-4 p-md-5 w-100 position-relative z-1"
+          style={{ maxWidth: 480 }}
+        >
+          <div className="d-flex justify-content-between align-items-center mb-3">
+            <BrandLogo showText iconSize={20} textClassName="fs-4" />
           <Link to="/login" className="btn btn-sm btn-outline-secondary rounded-pill">
             <i className="bi bi-arrow-left me-1"></i>
             Back to Login
@@ -275,8 +273,10 @@ export default function Register() {
             Sign in
           </Link>
         </p>
+        </div>
       </div>
 
+      <Footer variant="public" />
       <div className="decor-circle circle-one"></div>
       <div className="decor-circle circle-two"></div>
     </div>

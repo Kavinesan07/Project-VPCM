@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import { useAuth } from "../context/useAuth";
+import BrandLogo from "../components/BrandLogo";
+import Footer from "../components/Footer";
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -79,12 +81,13 @@ export default function Login() {
       >
         {/* Top Brand */}
         <div className="container position-relative z-1">
-          <div className="d-flex align-items-center gap-3">
-            <div className="brand-icon rounded-3 d-grid align-items-center justify-content-center fs-5 shadow-sm">
-              <i className="bi bi-buildings-fill"></i>
-            </div>
-            <span className="brand-text fs-3 fw-bold">VPCM</span>
-          </div>
+          <BrandLogo
+            showText
+            iconSize={22}
+            textClassName="fs-3"
+            badgeClassName="shadow-sm"
+            className="gap-3"
+          />
         </div>
 
         {/* Hero Content */}
@@ -304,6 +307,8 @@ export default function Login() {
           </p>
         </div>
       </section>
+
+      <Footer variant="public" />
     </div>
   );
 }

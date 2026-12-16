@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
 import { rolePages } from "../data/navigation";
+import BrandLogo from "./BrandLogo";
+import Footer from "./Footer";
 
 export default function Sidebar({ children }) {
   const { user, logout } = useAuth();
@@ -26,17 +28,7 @@ export default function Sidebar({ children }) {
     <div className="vpcm-sidebar d-flex flex-column justify-content-between min-vh-100 p-3">
       <div>
         <div className="d-flex align-items-center justify-content-between px-2 py-2 mb-4">
-          <div className="d-flex align-items-center gap-2">
-            <div className="brand-icon rounded-3 d-grid align-items-center justify-content-center fs-5">
-              <i className="bi bi-buildings-fill"></i>
-            </div>
-            <div>
-              <div className="brand-text fs-5 fw-bold lh-1">VPCM</div>
-              <small className="text-secondary" style={{ fontSize: 11 }}>
-                Phase 1 · Core
-              </small>
-            </div>
-          </div>
+          <BrandLogo showText subtitle="Phase 1 · Core" iconSize={22} />
 
           <button
             type="button"
@@ -151,6 +143,7 @@ export default function Sidebar({ children }) {
         </header>
 
         <main className="flex-grow-1 p-4">{children}</main>
+        <Footer />
       </div>
     </div>
   );
