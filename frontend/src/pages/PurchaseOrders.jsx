@@ -88,7 +88,11 @@ export default function PurchaseOrders() {
                             {po.vendor_name || `Vendor #${po.vendor_id}`}
                           </td>
                           <td className="fw-semibold">
-                            {po.currency} {Number(po.total_amount).toLocaleString()}
+                            {po.currency}{" "}
+                            {Number(po.total_amount).toLocaleString(undefined, {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
                           </td>
                         </tr>
                       ))}
@@ -129,7 +133,11 @@ export default function PurchaseOrders() {
                   </div>
                   <div className="col-sm-6">
                     <span className="text-secondary">Unit Price:</span>{" "}
-                    {selected.currency} {Number(selected.unit_price).toLocaleString()}
+                    {selected.currency}{" "}
+                    {Number(selected.unit_price).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </div>
                   <div className="col-sm-6">
                     <span className="text-secondary">Quantity:</span> {selected.quantity}
@@ -137,7 +145,11 @@ export default function PurchaseOrders() {
                   <div className="col-sm-6">
                     <span className="text-secondary">Total Amount:</span>{" "}
                     <strong className="text-accent">
-                      {selected.currency} {Number(selected.total_amount).toLocaleString()}
+                      {selected.currency}{" "}
+                      {Number(selected.total_amount).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </strong>
                   </div>
                   <div className="col-sm-6">

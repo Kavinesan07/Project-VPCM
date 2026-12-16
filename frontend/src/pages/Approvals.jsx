@@ -77,6 +77,15 @@ export default function Approvals() {
       setError("Approval or rejection comment must be at least 10 characters.");
       return;
     }
+    if (
+      !window.confirm(
+        `Confirm ${action.toUpperCase()} for Purchase #${selected.id} (${selected.currency} ${Number(
+          selected.amount
+        ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})?`
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     setError("");
     setSuccess("");
@@ -106,6 +115,15 @@ export default function Approvals() {
   const handleIssuePo = async (e) => {
     e.preventDefault();
     if (!selected) return;
+    if (
+      !window.confirm(
+        `Issue an immutable Purchase Order for Purchase #${selected.id} (${selected.currency} ${Number(
+          selected.amount
+        ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})?`
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     setError("");
     setSuccess("");
@@ -214,7 +232,11 @@ export default function Approvals() {
                       </div>
                       <div className="d-flex justify-content-between small">
                         <span className="text-accent fw-bold">
-                          {p.currency} {Number(p.amount).toLocaleString()}
+                          {p.currency}{" "}
+                          {Number(p.amount).toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </span>
                         <span className="text-secondary">
                           Approvals: {p.approvals_received}/{p.required_approvals}
@@ -251,7 +273,11 @@ export default function Approvals() {
                   <div className="col-sm-6">
                     <span className="text-secondary">Total Amount:</span>{" "}
                     <strong className="text-accent">
-                      {selected.currency} {Number(selected.amount).toLocaleString()}
+                      {selected.currency}{" "}
+                      {Number(selected.amount).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </strong>
                   </div>
                   <div className="col-sm-6">
