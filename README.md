@@ -8,6 +8,22 @@ Full-stack Phase 1 procurement compliance portal covering **Vendor Onboarding & 
 - **Frontend:** React 19, React Router, Vite 8, Bootstrap 5, Bootstrap Icons, Vitest + React Testing Library
 - **Verified Runtimes (local):** Python 3.14.8, Node.js v22.14.0
 
+
+## version
+
+ Python 3.14.8
+ node v22.14.0
+ npm 10.9.2
+ fastapi  0.165.2
+ react@16.3
+ react-dom@19.3.1
+ react-router-dom@7.18.7
+ mssql 22.9.2
+ bootstrap 5
+ html standard 
+ vscode 1.150.0
+ 
+ 
 ## Repository Layout
 
 ```text
