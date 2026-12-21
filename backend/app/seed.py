@@ -1,5 +1,5 @@
 import argparse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import create_engine, func, select, text
@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import settings
 from app.core.jurisdiction import mask_bank_account
 from app.core.security import hash_password
-from app.dbmodel import models 
 from app.dbmodel.base import Base
 from app.dbmodel.enums import (
     DocumentDecision,
@@ -73,7 +72,7 @@ def _seed_vendor(
     if existing_user and existing_user.vendor_id:
         return db.get(Vendor, existing_user.vendor_id)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     is_approved = status == VendorStatus.APPROVED
 
     vendor = Vendor(

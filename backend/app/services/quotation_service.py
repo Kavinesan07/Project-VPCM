@@ -2,13 +2,15 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
 from app.core.clock import now_utc
 from app.core.exceptions import AppError
 from app.core.jurisdiction import round_money
-from app.dbmodel.enums import CriterionType, QuotationStatus, RequirementStatus, UserRole
+from app.dbmodel.enums import (
+    CriterionType,
+    QuotationStatus,
+    RequirementStatus,
+    UserRole,
+)
 from app.dbmodel.models import (
     AuditLog,
     EvaluationCriterion,
@@ -19,12 +21,6 @@ from app.dbmodel.models import (
     Requirement,
     User,
     Vendor,
-)
-from app.services.storage_service import (
-    delete_document_best_effort,
-    read_document_bytes,
-    save_document,
-    validate_upload_file,
 )
 from app.schemas.quotation import (
     QuotationCreateRequest,
@@ -37,6 +33,14 @@ from app.schemas.quotation import (
 )
 from app.schemas.requirement import RequirementDetailOut
 from app.services.requirement_service import REQUIREMENT_TRANSITIONS, _build_detail_out
+from app.services.storage_service import (
+    delete_document_best_effort,
+    read_document_bytes,
+    save_document,
+    validate_upload_file,
+)
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 OPEN_AFTER_CLOSE_STATUSES = {
     RequirementStatus.UNDER_EVALUATION.value,
@@ -123,7 +127,7 @@ def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
     ]
 
     for q in submitted_quotes:
-        q.price_score = round_money((Decimal("10") * lowest_total) / q.total_price)
+        q.price_score = round_money((Decimal(10) * lowest_total) / q.total_price)
         score_rows = list(
             db.scalars(
                 select(QuotationScore).where(QuotationScore.quotation_id == q.id)
@@ -134,9 +138,9 @@ def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
         if price_criterion is not None and all(
             mc.id in scores_by_cid for mc in manual_criteria
         ):
-            weighted = (q.price_score / Decimal("10")) * Decimal(price_criterion.weight)
+            weighted = (q.price_score / Decimal(10)) * Decimal(price_criterion.weight)
             for mc in manual_criteria:
-                weighted += (Decimal(scores_by_cid[mc.id]) / Decimal("10")) * Decimal(
+                weighted += (Decimal(scores_by_cid[mc.id]) / Decimal(10)) * Decimal(
                     mc.weight
                 )
             q.weighted_total = round_money(weighted)

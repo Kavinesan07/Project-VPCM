@@ -5,7 +5,6 @@ from uuid import uuid4
 import cloudinary
 import cloudinary.uploader
 import httpx
-
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.jurisdiction import ALLOWED_DOCUMENT_TYPES, MAX_DOCUMENT_BYTES

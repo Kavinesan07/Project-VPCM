@@ -1,21 +1,44 @@
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
-from sqlalchemy.orm import Session
+from datetime import date
 
-from app.core.permissions import require_roles
+from app.core.permissions import require_permissions, require_roles
+from app.core.rate_limit import limiter
 from app.database import get_db
 from app.dbmodel.enums import DocumentType, UserRole, VendorStatus
 from app.dbmodel.models import User
 from app.schemas.vendor import (
+    ComplianceFinalDecisionRequest,
+    ComplianceRecommendRequest,
     DocumentDecisionRequest,
     PaginatedVendorsOut,
+    UnmaskedBankDetailsOut,
+    VendorChangeDecisionRequest,
+    VendorChangeRequestCreate,
+    VendorChangeRequestOut,
     VendorDocumentOut,
+    VendorMemberInviteOut,
+    VendorMemberInviteRequest,
+    VendorMemberOut,
     VendorOut,
     VendorPatchRequest,
+    VendorStatusReasonRequest,
     VendorVersionOut,
     VerificationApproveRequest,
     VerificationCommentRequest,
+    VersionCompareOut,
 )
-from app.services import vendor_service
+from app.services import compliance_service, vendor_service
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Vendors"])
 
@@ -42,9 +65,12 @@ def update_my_vendor(
     response_model=VendorDocumentOut,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit("20/hour")
 async def upload_my_document(
+    request: Request,
     document_type: DocumentType = Form(...),
     file: UploadFile = File(...),
+    expires_on: date | None = Form(default=None),
     current_user: User = Depends(require_roles(UserRole.VENDOR)),
     db: Session = Depends(get_db),
 ) -> VendorDocumentOut:
@@ -55,6 +81,7 @@ async def upload_my_document(
         document_type=document_type,
         original_filename=file.filename or "",
         content=content,
+        expires_on=expires_on,
     )
     return VendorDocumentOut.model_validate(doc)
 
@@ -67,6 +94,98 @@ def submit_my_vendor(
     return vendor_service.submit_own_vendor_profile(db, current_user)
 
 
+@router.get("/vendors/me/members", response_model=list[VendorMemberOut])
+def list_my_members(
+    current_user: User = Depends(require_roles(UserRole.VENDOR)),
+    db: Session = Depends(get_db),
+) -> list[VendorMemberOut]:
+    return compliance_service.list_vendor_members(db, current_user)
+
+
+@router.post(
+    "/vendors/me/members",
+    response_model=VendorMemberInviteOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def invite_my_member(
+    payload: VendorMemberInviteRequest,
+    current_user: User = Depends(require_roles(UserRole.VENDOR)),
+    db: Session = Depends(get_db),
+) -> VendorMemberInviteOut:
+    return compliance_service.invite_vendor_member(db, current_user, payload)
+
+
+@router.delete(
+    "/vendors/me/members/{member_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_my_member(
+    member_id: int,
+    current_user: User = Depends(require_roles(UserRole.VENDOR)),
+    db: Session = Depends(get_db),
+) -> Response:
+    compliance_service.remove_vendor_member(db, current_user, member_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/vendors/me/change-requests",
+    response_model=VendorChangeRequestOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_my_change_request(
+    payload: VendorChangeRequestCreate,
+    current_user: User = Depends(require_roles(UserRole.VENDOR)),
+    db: Session = Depends(get_db),
+) -> VendorChangeRequestOut:
+    req = compliance_service.create_change_request(db, current_user, payload)
+    return VendorChangeRequestOut.model_validate(req)
+
+
+@router.get("/vendors/change-requests", response_model=list[VendorChangeRequestOut])
+def list_change_requests(
+    current_user: User = Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
+            UserRole.AUDITOR,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> list[VendorChangeRequestOut]:
+    rows = compliance_service.list_change_requests(db, current_user)
+    return [VendorChangeRequestOut.model_validate(r) for r in rows]
+
+
+@router.post(
+    "/vendors/change-requests/{request_id}/verify",
+    response_model=VendorChangeRequestOut,
+)
+def verify_change_request(
+    request_id: int,
+    payload: VendorChangeDecisionRequest,
+    current_user: User = Depends(require_roles(UserRole.VERIFICATION_OFFICER)),
+    db: Session = Depends(get_db),
+) -> VendorChangeRequestOut:
+    req = compliance_service.verify_change_request(db, current_user, request_id, payload)
+    return VendorChangeRequestOut.model_validate(req)
+
+
+@router.post(
+    "/vendors/change-requests/{request_id}/decide",
+    response_model=VendorChangeRequestOut,
+)
+def decide_change_request(
+    request_id: int,
+    payload: VendorChangeDecisionRequest,
+    current_user: User = Depends(require_roles(UserRole.COMPLIANCE_MANAGER)),
+    db: Session = Depends(get_db),
+) -> VendorChangeRequestOut:
+    req = compliance_service.decide_change_request(db, current_user, request_id, payload)
+    return VendorChangeRequestOut.model_validate(req)
+
+
 @router.get("/vendors", response_model=PaginatedVendorsOut)
 def list_vendors(
     status_filter: VendorStatus | None = Query(default=None, alias="status"),
@@ -76,7 +195,9 @@ def list_vendors(
     current_user: User = Depends(
         require_roles(
             UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.AUDITOR,
             UserRole.ADMIN,
         )
     ),
@@ -100,7 +221,9 @@ def get_vendor_detail(
         require_roles(
             UserRole.VENDOR,
             UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.AUDITOR,
             UserRole.ADMIN,
         )
     ),
@@ -109,11 +232,27 @@ def get_vendor_detail(
     return vendor_service.get_vendor_detail(db, current_user, vendor_id)
 
 
+@router.get("/vendors/{vendor_id}/bank-details", response_model=UnmaskedBankDetailsOut)
+def get_vendor_bank_details(
+    vendor_id: int,
+    reason: str = Query(..., min_length=10, max_length=500),
+    current_user: User = Depends(require_permissions("vendor.bank.view")),
+    db: Session = Depends(get_db),
+) -> UnmaskedBankDetailsOut:
+    return compliance_service.get_unmasked_bank_details(db, current_user, vendor_id, reason)
+
+
 @router.get("/vendors/{vendor_id}/versions", response_model=list[VendorVersionOut])
 def get_vendor_versions(
     vendor_id: int,
     current_user: User = Depends(
-        require_roles(UserRole.VENDOR, UserRole.VERIFICATION_OFFICER, UserRole.ADMIN)
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
+            UserRole.AUDITOR,
+            UserRole.ADMIN,
+        )
     ),
     db: Session = Depends(get_db),
 ) -> list[VendorVersionOut]:
@@ -121,11 +260,36 @@ def get_vendor_versions(
     return [VendorVersionOut.model_validate(v) for v in versions]
 
 
+@router.get("/vendors/{vendor_id}/versions/compare", response_model=VersionCompareOut)
+def compare_vendor_versions(
+    vendor_id: int,
+    from_version: int = Query(..., alias="from", ge=1),
+    to_version: int = Query(..., alias="to", ge=1),
+    _: User = Depends(
+        require_roles(
+            UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
+            UserRole.AUDITOR,
+            UserRole.ADMIN,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> VersionCompareOut:
+    return compliance_service.compare_vendor_versions(db, vendor_id, from_version, to_version)
+
+
 @router.get("/documents/{doc_id}/download")
+@limiter.limit("50/hour")
 def download_document(
+    request: Request,
     doc_id: int,
     current_user: User = Depends(
-        require_roles(UserRole.VENDOR, UserRole.VERIFICATION_OFFICER)
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.VERIFICATION_OFFICER,
+            UserRole.COMPLIANCE_MANAGER,
+            UserRole.AUDITOR,
+        )
     ),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -181,6 +345,26 @@ def approve_vendor(
     return vendor_service.approve_vendor(db, current_user, vendor_id, payload)
 
 
+@router.post("/vendors/{vendor_id}/recommend", response_model=VendorOut)
+def recommend_vendor(
+    vendor_id: int,
+    payload: ComplianceRecommendRequest,
+    current_user: User = Depends(require_roles(UserRole.VERIFICATION_OFFICER)),
+    db: Session = Depends(get_db),
+) -> VendorOut:
+    return compliance_service.recommend_vendor_decision(db, current_user, vendor_id, payload)
+
+
+@router.post("/vendors/{vendor_id}/final-decision", response_model=VendorOut)
+def final_decision_vendor(
+    vendor_id: int,
+    payload: ComplianceFinalDecisionRequest,
+    current_user: User = Depends(require_roles(UserRole.COMPLIANCE_MANAGER)),
+    db: Session = Depends(get_db),
+) -> VendorOut:
+    return compliance_service.final_decide_vendor(db, current_user, vendor_id, payload)
+
+
 @router.post("/vendors/{vendor_id}/reject", response_model=VendorOut)
 def reject_vendor(
     vendor_id: int,
@@ -189,3 +373,23 @@ def reject_vendor(
     db: Session = Depends(get_db),
 ) -> VendorOut:
     return vendor_service.reject_vendor(db, current_user, vendor_id, payload)
+
+
+@router.post("/vendors/{vendor_id}/suspend", response_model=VendorOut)
+def suspend_vendor(
+    vendor_id: int,
+    payload: VendorStatusReasonRequest,
+    current_user: User = Depends(require_roles(UserRole.COMPLIANCE_MANAGER)),
+    db: Session = Depends(get_db),
+) -> VendorOut:
+    return compliance_service.suspend_vendor(db, current_user, vendor_id, payload)
+
+
+@router.post("/vendors/{vendor_id}/reinstate", response_model=VendorOut)
+def reinstate_vendor(
+    vendor_id: int,
+    payload: VendorStatusReasonRequest,
+    current_user: User = Depends(require_roles(UserRole.COMPLIANCE_MANAGER)),
+    db: Session = Depends(get_db),
+) -> VendorOut:
+    return compliance_service.reinstate_vendor(db, current_user, vendor_id, payload)

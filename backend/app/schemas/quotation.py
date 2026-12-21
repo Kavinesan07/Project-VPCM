@@ -10,7 +10,6 @@ from app.schemas.common import (
     validate_money,
 )
 
-
 class VendorInvitationOut(BaseModel):
     invitation_id: int
     requirement_id: int

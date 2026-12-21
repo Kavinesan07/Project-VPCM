@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -26,14 +26,14 @@ def to_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def validate_money(v: Decimal | None, field_name: str) -> Decimal | None:
     if v is None:
         return None
-    if v <= Decimal("0") or v > Decimal("9999999.99"):
+    if v <= Decimal(0) or v > Decimal("9999999.99"):
         raise ValueError(f"{field_name} must be > 0 and <= 9,999,999.99.")
     if v.as_tuple().exponent < -2:
         raise ValueError(f"{field_name} can have at most 2 decimal places.")

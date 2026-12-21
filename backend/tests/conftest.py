@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import app
 from app.core.config import settings
+from app.core.rate_limit import limiter
+from app.core.rbac import ensure_rbac_seeded
 from app.database import get_db
 from app.dbmodel import models  # noqa: F401 - register all tables
 from app.dbmodel.base import Base
@@ -58,11 +60,25 @@ def isolate_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def disable_rate_limiter_in_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(limiter, "enabled", False)
+    limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def reset_database() -> Generator[None, None, None]:
     yield
     with test_engine.begin() as conn:
-        # Break circular FK between users and vendors before deleting rows
-        conn.execute(text("UPDATE vendors SET verifier_id = NULL"))
+        # Break circular / self-referential FKs before deleting rows
+        conn.execute(text("UPDATE refresh_tokens SET replaced_by_id = NULL"))
+        conn.execute(text("UPDATE quotations SET parent_quotation_id = NULL"))
+        conn.execute(text("UPDATE vendor_change_requests SET bank_proof_document_id = NULL"))
+        conn.execute(
+            text(
+                "UPDATE vendors SET verifier_id = NULL, "
+                "compliance_recommended_by = NULL, compliance_manager_id = NULL"
+            )
+        )
         conn.execute(text("UPDATE users SET vendor_id = NULL"))
         for table in reversed(Base.metadata.sorted_tables):
             conn.execute(table.delete())
@@ -71,6 +87,8 @@ def reset_database() -> Generator[None, None, None]:
 @pytest.fixture()
 def db() -> Generator[Session, None, None]:
     session = TestingSessionLocal()
+    ensure_rbac_seeded(session)
+    session.commit()
     try:
         yield session
     finally:

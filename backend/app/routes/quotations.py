@@ -1,6 +1,3 @@
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
-from sqlalchemy.orm import Session
-
 from app.core.permissions import require_roles
 from app.database import get_db
 from app.dbmodel.enums import UserRole
@@ -14,6 +11,8 @@ from app.schemas.quotation import (
 )
 from app.schemas.requirement import RequirementDetailOut
 from app.services import quotation_service
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
+from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Quotations"])
 
