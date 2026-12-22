@@ -16,7 +16,7 @@ class VendorRegisterRequest(StrictRequestModel):
         return str(v).lower()
 
     @field_validator("password")
-    @classmethod
+    @classmethod   
     def reject_blank_password(cls, v: str) -> str:
         if not v.strip():
             raise ValueError("Password cannot be whitespace only.")

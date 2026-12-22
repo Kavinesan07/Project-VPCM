@@ -617,6 +617,23 @@ def test_admin_audit_logs_user_management_and_dashboard(
     assert Decimal(patched.json()["approval_limit"]) == Decimal("150000.00")
     assert patched.json()["is_active"] is False
 
+    role_changed = client.patch(
+        f"/api/v1/admin/users/{uid}",
+        headers=_headers(admin_token),
+        json={"role": "PROCUREMENT_OFFICER"},
+    )
+    assert role_changed.status_code == 200
+    assert role_changed.json()["role"] == "PROCUREMENT_OFFICER"
+    assert role_changed.json()["approval_limit"] is None
+
+    admin_id = db.scalar(select(User.id).where(User.email == "admin@vpcm.com"))
+    self_role = client.patch(
+        f"/api/v1/admin/users/{admin_id}",
+        headers=_headers(admin_token),
+        json={"role": "VENDOR"},
+    )
+    assert self_role.status_code == 403
+
     logs = client.get(
         "/api/v1/audit-logs?action=APPROVAL_LIMIT_CHANGED",
         headers=_headers(admin_token),

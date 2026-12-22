@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select, true
@@ -107,6 +108,32 @@ def update_user(
     user = db.get(User, user_id)
     if user is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="User not found.")
+
+    if "role" in payload.model_fields_set and payload.role is not None:
+        if user.id == admin.id and payload.role.value != user.role:
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="You cannot change your own admin role.",
+            )
+        old_role = user.role
+        new_role = payload.role.value
+        if old_role != new_role:
+            user.role = new_role
+            if new_role == UserRole.APPROVER.value:
+                if "approval_limit" not in payload.model_fields_set and user.approval_limit is None:
+                    user.approval_limit = Decimal("50000.00")
+            else:
+                user.approval_limit = None
+            db.add(
+                AuditLog(
+                    actor_id=admin.id,
+                    action="USER_ROLE_CHANGED",
+                    entity_type="USER",
+                    entity_id=str(user.id),
+                    details={"from_role": old_role, "to_role": new_role},
+                )
+            )
 
     if "is_active" in payload.model_fields_set and payload.is_active is not None:
         if user.id == admin.id and payload.is_active is False:

@@ -59,6 +59,7 @@ class AdminUserCreateRequest(StrictRequestModel):
 
 class AdminUserPatchRequest(StrictRequestModel):
     full_name: str | None = None
+    role: UserRole | None = None
     is_active: bool | None = None
     approval_limit: Decimal | None = None
 

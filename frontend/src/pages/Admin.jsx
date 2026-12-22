@@ -1,8 +1,10 @@
   import React, { useCallback, useEffect, useState } from "react";
   import { ApiError, apiRequest } from "../api";
   import Sidebar from "../components/Sidebar";
+  import { useAuth } from "../context/useAuth";
 
-  const INTERNAL_ROLES = [
+  const USER_ROLES = [
+    "VENDOR",
     "VERIFICATION_OFFICER",
     "PROCUREMENT_OFFICER",
     "APPROVER",
@@ -10,6 +12,7 @@
   ];
 
   export default function Admin() {
+    const { user: currentUser } = useAuth();
     const [tab, setTab] = useState("USERS"); // USERS | CATEGORIES | AUDIT
     const [users, setUsers] = useState([]);
     const [categories, setCategories] = useState([]);
@@ -19,15 +22,9 @@
     const [auditAction, setAuditAction] = useState("");
     const [auditEntity, setAuditEntity] = useState("");
 
-    const [newUser, setNewUser] = useState({
-      email: "",
-      full_name: "",
-      password: "",
-      role: "PROCUREMENT_OFFICER",
-      approval_limit: "",
-    });
     const [newCategoryName, setNewCategoryName] = useState("");
     const [limitEdits, setLimitEdits] = useState({});
+    const [roleEdits, setRoleEdits] = useState({});
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -41,12 +38,15 @@
       setAuditTotal(auditRes.total || 0);
 
       const limits = {};
+      const roles = {};
       for (const u of userList) {
+        roles[u.id] = u.role;
         if (u.role === "APPROVER") {
           limits[u.id] = u.approval_limit || "";
         }
       }
       setLimitEdits(limits);
+      setRoleEdits(roles);
     }, []);
 
     const buildAuditParams = useCallback(() => {
@@ -102,43 +102,21 @@
       };
     }, [applyAdminData, buildAuditParams]);
 
-    const handleCreateUser = async (e) => {
-      e.preventDefault();
+    const handleChangeRole = async (targetUser) => {
+      const nextRole = roleEdits[targetUser.id];
+      if (!nextRole || nextRole === targetUser.role) return;
       setBusy(true);
       setError("");
       setSuccess("");
       try {
-        const payload = {
-          email: newUser.email.trim(),
-          full_name: newUser.full_name.trim(),
-          password: newUser.password,
-          role: newUser.role,
-          is_active: true,
-        };
-        if (newUser.role === "APPROVER") {
-          payload.approval_limit = newUser.approval_limit;
-        }
-        const created = await apiRequest("/admin/users", {
-          method: "POST",
-          body: JSON.stringify(payload),
+        await apiRequest(`/admin/users/${targetUser.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ role: nextRole }),
         });
-        setNewUser({
-          email: "",
-          full_name: "",
-          password: "",
-          role: "PROCUREMENT_OFFICER",
-          approval_limit: "",
-        });
-        setSuccess(`Created internal user ${created.email} (${created.role}).`);
+        setSuccess(`Changed role for ${targetUser.email} to ${nextRole}.`);
         await loadAll();
       } catch (err) {
-        setError(
-          err instanceof ApiError
-            ? err.details?.length
-              ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-              : err.message
-            : "Failed to create user."
-        );
+        setError(err instanceof ApiError ? err.message : "Failed to change user role.");
       } finally {
         setBusy(false);
       }
@@ -228,7 +206,7 @@
             <div>
               <h3 className="fw-bold mb-1">Admin & Audit Control</h3>
               <p className="text-secondary small mb-0">
-                Manage internal staff accounts, approver spend limits, categories, and audit logs.
+                Manage user roles, active status, approver spend limits, categories, and audit logs.
               </p>
             </div>
             <div className="d-flex gap-2">
@@ -261,170 +239,117 @@
           ) : (
             <>
               {tab === "USERS" && (
-                <div className="row g-4">
-                  <div className="col-lg-4">
-                    <form
-                      onSubmit={handleCreateUser}
-                      className="surface-card rounded-4 p-4"
-                    >
-                      <h5 className="fw-bold text-accent mb-3">Create Internal User</h5>
-                      <div className="mb-3">
-                        <label className="form-label small fw-semibold">Full Name</label>
-                        <input
-                          className="form-control"
-                          required
-                          value={newUser.full_name}
-                          onChange={(e) =>
-                            setNewUser({ ...newUser, full_name: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="mb-3">
-                        <label className="form-label small fw-semibold">Email</label>
-                        <input
-                          type="email"
-                          className="form-control"
-                          required
-                          value={newUser.email}
-                          onChange={(e) =>
-                            setNewUser({ ...newUser, email: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="mb-3">
-                        <label className="form-label small fw-semibold">Password (min 8 chars)</label>
-                        <input
-                          type="password"
-                          className="form-control"
-                          required
-                          value={newUser.password}
-                          onChange={(e) =>
-                            setNewUser({ ...newUser, password: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="mb-3">
-                        <label className="form-label small fw-semibold">Role</label>
-                        <select
-                          className="form-select"
-                          value={newUser.role}
-                          onChange={(e) =>
-                            setNewUser({ ...newUser, role: e.target.value })
-                          }
-                        >
-                          {INTERNAL_ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {newUser.role === "APPROVER" && (
-                        <div className="mb-3">
-                          <label className="form-label small fw-semibold">
-                            Approval Limit (USD)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="1"
-                            required
-                            className="form-control"
-                            value={newUser.approval_limit}
-                            onChange={(e) =>
-                              setNewUser({ ...newUser, approval_limit: e.target.value })
-                            }
-                          />
-                        </div>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        className="btn accent-btn rounded-pill w-100"
-                      >
-                        {busy ? "Creating..." : "Create User"}
-                      </button>
-                    </form>
-                  </div>
-
-                  <div className="col-lg-8">
-                    <div className="surface-card rounded-4 p-3">
-                      <div className="table-responsive">
-                        <table className="table table-dark table-hover align-middle mb-0">
-                          <thead>
-                            <tr className="text-secondary small">
-                              <th>User</th>
-                              <th>Role</th>
-                              <th>Status</th>
-                              <th>Approval Limit</th>
-                              <th>Action</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {users.map((u) => (
-                              <tr key={u.id}>
-                                <td>
-                                  <div className="fw-semibold">{u.full_name}</div>
-                                  <div className="small text-secondary">{u.email}</div>
-                                </td>
-                                <td className="small text-accent">{u.role}</td>
-                                <td>
-                                  <span
-                                    className={`badge rounded-pill ${
-                                      u.is_active ? "bg-success" : "bg-danger"
-                                    }`}
+                <div className="surface-card rounded-4 p-3">
+                  <div className="table-responsive">
+                    <table className="table table-dark table-hover align-middle mb-0">
+                      <thead>
+                        <tr className="text-secondary small">
+                          <th>User</th>
+                          <th>Role</th>
+                          <th>Status</th>
+                          <th>Approval Limit</th>
+                          <th>Change Role</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {users.map((u) => {
+                          const selectedRole = roleEdits[u.id] ?? u.role;
+                          const isSelf = currentUser?.id === u.id;
+                          return (
+                            <tr key={u.id}>
+                              <td>
+                                <div className="fw-semibold">{u.full_name}</div>
+                                <div className="small text-secondary">{u.email}</div>
+                              </td>
+                              <td className="small text-accent">{u.role}</td>
+                              <td>
+                                <span
+                                  className={`badge rounded-pill ${
+                                    u.is_active ? "bg-success" : "bg-danger"
+                                  }`}
+                                >
+                                  {u.is_active ? "ACTIVE" : "INACTIVE"}
+                                </span>
+                              </td>
+                              <td>
+                                {u.role === "APPROVER" ? (
+                                  <div className="input-group input-group-sm" style={{ maxWidth: 180 }}>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      className="form-control"
+                                      value={limitEdits[u.id] ?? ""}
+                                      onChange={(e) =>
+                                        setLimitEdits((prev) => ({
+                                          ...prev,
+                                          [u.id]: e.target.value,
+                                        }))
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleUpdateLimit(u)}
+                                      className="btn btn-outline-warning"
+                                    >
+                                      Save
+                                    </button>
+                                  </div>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td>
+                                <div className="d-flex align-items-center gap-2">
+                                  <select
+                                    aria-label={`Role for ${u.email}`}
+                                    className="form-select form-select-sm"
+                                    style={{ minWidth: 185 }}
+                                    value={selectedRole}
+                                    disabled={busy || isSelf}
+                                    onChange={(e) =>
+                                      setRoleEdits((prev) => ({
+                                        ...prev,
+                                        [u.id]: e.target.value,
+                                      }))
+                                    }
                                   >
-                                    {u.is_active ? "ACTIVE" : "INACTIVE"}
-                                  </span>
-                                </td>
-                                <td>
-                                  {u.role === "APPROVER" ? (
-                                    <div className="input-group input-group-sm" style={{ maxWidth: 180 }}>
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        className="form-control"
-                                        value={limitEdits[u.id] ?? ""}
-                                        onChange={(e) =>
-                                          setLimitEdits((prev) => ({
-                                            ...prev,
-                                            [u.id]: e.target.value,
-                                          }))
-                                        }
-                                      />
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        onClick={() => handleUpdateLimit(u)}
-                                        className="btn btn-outline-warning"
-                                      >
-                                        Save
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    "—"
-                                  )}
-                                </td>
-                                <td>
+                                    {USER_ROLES.map((r) => (
+                                      <option key={r} value={r}>
+                                        {r}
+                                      </option>
+                                    ))}
+                                  </select>
                                   <button
                                     type="button"
-                                    disabled={busy}
-                                    onClick={() => handleToggleUser(u)}
-                                    className={`btn btn-sm rounded-pill ${
-                                      u.is_active
-                                        ? "btn-outline-danger"
-                                        : "btn-outline-success"
-                                    }`}
+                                    disabled={busy || isSelf || selectedRole === u.role}
+                                    onClick={() => handleChangeRole(u)}
+                                    className="btn btn-sm btn-outline-warning rounded-pill text-nowrap"
                                   >
-                                    {u.is_active ? "Deactivate" : "Activate"}
+                                    Change Role
                                   </button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
+                                </div>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  disabled={busy || isSelf}
+                                  onClick={() => handleToggleUser(u)}
+                                  className={`btn btn-sm rounded-pill ${
+                                    u.is_active
+                                      ? "btn-outline-danger"
+                                      : "btn-outline-success"
+                                  }`}
+                                >
+                                  {u.is_active ? "Deactivate" : "Activate"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
