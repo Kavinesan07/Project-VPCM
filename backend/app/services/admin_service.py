@@ -1,6 +1,7 @@
 import csv
 import io
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from app.core.exceptions import AppError
@@ -137,7 +138,11 @@ def update_user(
                 code="FORBIDDEN",
                 message="You cannot deactivate your own admin account.",
             )
-        if "roles" in payload.model_fields_set:
+        if "roles" in payload.model_fields_set or (
+            "role" in payload.model_fields_set
+            and payload.role is not None
+            and payload.role.value != user.role
+        ):
             raise AppError(
                 status_code=403,
                 code="FORBIDDEN",
@@ -163,18 +168,41 @@ def update_user(
                 details={"from_active": old_active, "to_active": user.is_active},
             )
 
+    requested_roles: list[str] | None = None
     if "roles" in payload.model_fields_set and payload.roles is not None:
-        new_roles = [r.value for r in payload.roles]
-        if not new_roles or UserRole.VENDOR.value in new_roles:
+        requested_roles = [r.value for r in payload.roles]
+        if not requested_roles or UserRole.VENDOR.value in requested_roles:
             raise AppError(
                 status_code=422,
                 code="VALIDATION_ERROR",
                 message="Provide 1+ non-vendor roles.",
             )
+    elif "role" in payload.model_fields_set and payload.role is not None:
+        requested_roles = [payload.role.value]
+
+    if requested_roles is not None:
+        old_role = user.role
         old_roles = get_user_role_names(db, user)
-        sync_user_roles(db, user, new_roles)
-        added = sorted(set(new_roles) - old_roles)
-        removed = sorted(old_roles - set(new_roles))
+        sync_user_roles(db, user, requested_roles)
+        if set(requested_roles) & {
+            UserRole.APPROVER.value,
+            UserRole.SENIOR_FINANCE_APPROVER.value,
+        }:
+            if "approval_limit" not in payload.model_fields_set and user.approval_limit is None:
+                user.approval_limit = Decimal("50000.00")
+        else:
+            user.approval_limit = None
+        if old_role != user.role:
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="USER_ROLE_CHANGED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={"from_role": old_role, "to_role": user.role},
+            )
+        added = sorted(set(requested_roles) - old_roles)
+        removed = sorted(old_roles - set(requested_roles))
         if added:
             write_audit(
                 db,

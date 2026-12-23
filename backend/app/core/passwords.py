@@ -2,10 +2,10 @@ from app.core.exceptions import AppError
 
 # Common weak passwords plus deterministic generated pattern variants (>1,000 entries total)
 _BASE_WEAK = [
-    "password", "password123", "password1234", "123456789012", "qwertyuiop12", "________________"
+    "password", "password123", "password1234", "123456789012", "qwertyuiop12", "________________",
     "letmein12345", "welcome12345", "admin1234567", "iloveyou1234", "changeme1234", "assalt_sethu002",
-    "trustno12345", "sunshine1234", "princess1234", "football1234", "baseball1234", "vazhka_oru_vattam_da_1 ",
-    "dragon123456", "monkey123456", "shadow123456", "master123456", "passw0rd1234", "sanjaay_ramasamy__1"
+    "trustno12345", "sunshine1234", "princess1234", "football1234", "baseball1234", "vazhka_oru_vattam_da_1",
+    "dragon123456", "monkey123456", "shadow123456", "master123456", "passw0rd1234", "sanjaay_ramasamy__1",
     "abc123456789", "000000000000", "111111111111", "987654321098", "qwerty123456", "kavinesan_is_good_boy_0",
 ]
 

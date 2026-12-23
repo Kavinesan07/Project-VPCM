@@ -336,6 +336,13 @@ describe("VPCM Phase 1 Module Pages", () => {
               role: "ADMIN",
               is_active: true,
             },
+            {
+              id: 2,
+              email: "kaka@gmail.com",
+              full_name: "Kaka",
+              role: "VENDOR",
+              is_active: true,
+            },
           ],
         });
       }
@@ -367,7 +374,19 @@ describe("VPCM Phase 1 Module Pages", () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText("Create Internal User")).toBeInTheDocument();
+    expect(await screen.findByText("System Admin")).toBeInTheDocument();
+    expect(screen.queryByText("Create Internal User")).not.toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText("Role for kaka@gmail.com"),
+      "PROCUREMENT_OFFICER"
+    );
+    const changeRoleButtons = screen.getAllByRole("button", { name: "Change Role" });
+    await user.click(changeRoleButtons[1]);
+    expect(apiModule.apiRequest).toHaveBeenCalledWith("/admin/users/2", {
+      method: "PATCH",
+      body: JSON.stringify({ role: "PROCUREMENT_OFFICER" }),
+    });
 
     await user.click(screen.getByRole("button", { name: "Categories" }));
     expect(await screen.findByText("IT Hardware")).toBeInTheDocument();
