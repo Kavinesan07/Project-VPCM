@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.dbmodel.enums import CriterionType, UnitOfMeasure
 from app.schemas.common import (
@@ -51,6 +52,80 @@ class CriterionOut(ORMResponseModel):
     criterion_type: str
 
 
+class RequirementItemInput(StrictRequestModel):
+    description: str
+    quantity: int = Field(..., ge=1, le=100000)
+    unit_of_measure: UnitOfMeasure
+    estimated_unit_price: Decimal
+
+    @field_validator("description")
+    @classmethod
+    def validate_desc(cls, v: str) -> str:
+        cleaned = strip_and_check_len(v, "description", 5, 300)
+        assert cleaned is not None
+        return cleaned
+
+    @field_validator("estimated_unit_price")
+    @classmethod
+    def validate_price(cls, v: Decimal) -> Decimal:
+        checked = validate_money(v, "estimated_unit_price")
+        assert checked is not None
+        return checked
+
+
+class RequirementItemPatchRequest(StrictRequestModel):
+    version: int | None = Field(default=None, ge=1)
+    change_reason: str | None = None
+    description: str | None = None
+    quantity: int | None = Field(default=None, ge=1, le=100000)
+    unit_of_measure: UnitOfMeasure | None = None
+    estimated_unit_price: Decimal | None = None
+
+    @field_validator("change_reason")
+    @classmethod
+    def validate_reason(cls, v: str | None) -> str | None:
+        return strip_and_check_len(v, "change_reason", 3, 200)
+
+    @field_validator("description")
+    @classmethod
+    def validate_desc(cls, v: str | None) -> str | None:
+        return strip_and_check_len(v, "description", 5, 300)
+
+    @field_validator("estimated_unit_price")
+    @classmethod
+    def validate_price(cls, v: Decimal | None) -> Decimal | None:
+        return validate_money(v, "estimated_unit_price")
+
+    @model_validator(mode="after")
+    def require_field(self) -> "RequirementItemPatchRequest":
+        editable = self.model_fields_set - {"version", "change_reason"}
+        if not editable:
+            raise ValueError("At least one item field must be provided.")
+        return self
+
+
+class RequirementItemOut(ORMResponseModel):
+    id: int
+    requirement_id: int
+    line_number: int
+    description: str
+    quantity: int
+    unit_of_measure: str
+    estimated_unit_price: Decimal
+    estimated_total: Decimal
+    created_at: datetime
+
+
+class RequirementVersionOut(ORMResponseModel):
+    id: int
+    requirement_id: int
+    version_number: int
+    snapshot: dict[str, Any]
+    change_reason: str | None = None
+    changed_by: int
+    created_at: datetime
+
+
 def _validate_criteria_list(
     criteria: list[CriterionInput] | None,
 ) -> list[CriterionInput] | None:
@@ -81,6 +156,7 @@ class RequirementCreateRequest(StrictRequestModel):
     quotation_deadline: datetime | None = None
     delivery_target: date | None = None
     criteria: list[CriterionInput] | None = None
+    items: list[RequirementItemInput] | None = Field(default=None, min_length=1, max_length=20)
 
     @field_validator("title")
     @classmethod
@@ -122,6 +198,7 @@ class RequirementCreateRequest(StrictRequestModel):
 
 class RequirementPatchRequest(StrictRequestModel):
     version: int = Field(..., ge=1)
+    change_reason: str | None = None
     title: str | None = None
     category_id: int | None = None
     description: str | None = None
@@ -133,6 +210,12 @@ class RequirementPatchRequest(StrictRequestModel):
     quotation_deadline: datetime | None = None
     delivery_target: date | None = None
     criteria: list[CriterionInput] | None = None
+    items: list[RequirementItemInput] | None = Field(default=None, min_length=1, max_length=20)
+
+    @field_validator("change_reason")
+    @classmethod
+    def validate_change_reason(cls, v: str | None) -> str | None:
+        return strip_and_check_len(v, "change_reason", 3, 200)
 
     @field_validator("title")
     @classmethod
@@ -242,4 +325,5 @@ class RequirementDetailOut(ORMResponseModel):
     created_at: datetime
     updated_at: datetime
     criteria: list[CriterionOut] = Field(default_factory=list)
+    items: list[RequirementItemOut] = Field(default_factory=list)
     invitations: list[InvitationOut] = Field(default_factory=list)
