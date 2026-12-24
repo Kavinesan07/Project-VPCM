@@ -131,8 +131,8 @@ def update_user(
     if user is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="User not found.")
 
-    if user.id == admin.id:
-        if "is_active" in payload.model_fields_set and payload.is_active is False:
+    if "is_active" in payload.model_fields_set and payload.is_active is not None:
+        if user.id == admin.id and payload.is_active is False:
             raise AppError(
                 status_code=403,
                 code="FORBIDDEN",

@@ -2,6 +2,7 @@
   import { ApiError, apiRequest } from "../api";
   import Sidebar from "../components/Sidebar";
   import { useAuth } from "../context/useAuth";
+  import { useAuth } from "../context/useAuth";
 
   const USER_ROLES = [
     "VENDOR",
@@ -33,6 +34,7 @@
     const [newCategoryName, setNewCategoryName] = useState("");
     const [limitEdits, setLimitEdits] = useState({});
     const [roleEdits, setRoleEdits] = useState({});
+    const [roleEdits, setRoleEdits] = useState({});
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -47,6 +49,7 @@
 
       const limits = {};
       const roles = {};
+      const roles = {};
       for (const u of userList) {
         roles[u.id] = u.role;
         if (u.role === "APPROVER" || u.role === "SENIOR_FINANCE_APPROVER") {
@@ -54,6 +57,7 @@
         }
       }
       setLimitEdits(limits);
+      setRoleEdits(roles);
       setRoleEdits(roles);
     }, []);
 
@@ -135,6 +139,9 @@
     const handleChangeRole = async (targetUser) => {
       const nextRole = roleEdits[targetUser.id];
       if (!nextRole || nextRole === targetUser.role) return;
+    const handleChangeRole = async (targetUser) => {
+      const nextRole = roleEdits[targetUser.id];
+      if (!nextRole || nextRole === targetUser.role) return;
       setBusy(true);
       setError("");
       setSuccess("");
@@ -142,10 +149,15 @@
         await apiRequest(`/admin/users/${targetUser.id}`, {
           method: "PATCH",
           body: JSON.stringify({ role: nextRole }),
+        await apiRequest(`/admin/users/${targetUser.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ role: nextRole }),
         });
+        setSuccess(`Changed role for ${targetUser.email} to ${nextRole}.`);
         setSuccess(`Changed role for ${targetUser.email} to ${nextRole}.`);
         await loadAll();
       } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Failed to change user role.");
         setError(err instanceof ApiError ? err.message : "Failed to change user role.");
       } finally {
         setBusy(false);
@@ -353,6 +365,33 @@
                                   </select>
                                   <button
                                     type="button"
+                                    disabled={busy || isSelf || selectedRole === u.role}
+                                    onClick={() => handleChangeRole(u)}
+                                    className="btn btn-sm btn-outline-warning rounded-pill text-nowrap"
+                                  >
+                                    Change Role
+                                  </button>
+                                </div>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  disabled={busy || isSelf}
+                                  onClick={() => handleToggleUser(u)}
+                                  className={`btn btn-sm rounded-pill ${
+                                    u.is_active
+                                      ? "btn-outline-danger"
+                                      : "btn-outline-success"
+                                  }`}
+                                >
+                                  {u.is_active ? "Deactivate" : "Activate"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                                     disabled={busy || isSelf || selectedRole === u.role}
                                     onClick={() => handleChangeRole(u)}
                                     className="btn btn-sm btn-outline-warning rounded-pill text-nowrap"
