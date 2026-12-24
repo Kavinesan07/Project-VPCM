@@ -2,18 +2,26 @@
   import { ApiError, apiRequest } from "../api";
   import Sidebar from "../components/Sidebar";
   import { useAuth } from "../context/useAuth";
+  import { useAuth } from "../context/useAuth";
 
   const USER_ROLES = [
     "VENDOR",
     "VERIFICATION_OFFICER",
+    "COMPLIANCE_MANAGER",
     "PROCUREMENT_OFFICER",
+    "EVALUATOR",
     "APPROVER",
+    "SENIOR_FINANCE_APPROVER",
+    "RECEIVING_OFFICER",
+    "AUDITOR",
     "ADMIN",
   ];
 
   export default function Admin() {
     const { user: currentUser } = useAuth();
-    const [tab, setTab] = useState("USERS"); // USERS | CATEGORIES | AUDIT
+    const [tab, setTab] = useState(
+      currentUser?.role === "AUDITOR" ? "AUDIT" : "USERS"
+    ); // USERS | CATEGORIES | AUDIT
     const [users, setUsers] = useState([]);
     const [categories, setCategories] = useState([]);
     const [auditLogs, setAuditLogs] = useState([]);
@@ -22,8 +30,10 @@
     const [auditAction, setAuditAction] = useState("");
     const [auditEntity, setAuditEntity] = useState("");
 
+   
     const [newCategoryName, setNewCategoryName] = useState("");
     const [limitEdits, setLimitEdits] = useState({});
+    const [roleEdits, setRoleEdits] = useState({});
     const [roleEdits, setRoleEdits] = useState({});
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
@@ -39,13 +49,15 @@
 
       const limits = {};
       const roles = {};
+      const roles = {};
       for (const u of userList) {
         roles[u.id] = u.role;
-        if (u.role === "APPROVER") {
+        if (u.role === "APPROVER" || u.role === "SENIOR_FINANCE_APPROVER") {
           limits[u.id] = u.approval_limit || "";
         }
       }
       setLimitEdits(limits);
+      setRoleEdits(roles);
       setRoleEdits(roles);
     }, []);
 
@@ -59,14 +71,36 @@
       return params.toString();
     }, [auditAction, auditEntity, auditPage]);
 
+    const fetchUsersSafe = useCallback(async () => {
+      try {
+        return await apiRequest("/admin/users?page=1&page_size=50");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          return { items: [], total: 0 };
+        }
+        throw err;
+      }
+    }, []);
+
+    const fetchAuditSafe = useCallback(async () => {
+      try {
+        return await apiRequest(`/audit-logs?${buildAuditParams()}`);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          return { items: [], total: 0 };
+        }
+        throw err;
+      }
+    }, [buildAuditParams]);
+
     const loadAll = useCallback(async () => {
       setLoading(true);
       setError("");
       try {
         const results = await Promise.all([
-          apiRequest("/admin/users?page=1&page_size=50"),
+          fetchUsersSafe(),
           apiRequest("/categories?include_inactive=true"),
-          apiRequest(`/audit-logs?${buildAuditParams()}`),
+          fetchAuditSafe(),
         ]);
         applyAdminData(results);
       } catch (err) {
@@ -74,14 +108,14 @@
       } finally {
         setLoading(false);
       }
-    }, [applyAdminData, buildAuditParams]);
+    }, [applyAdminData, fetchAuditSafe, fetchUsersSafe]);
 
     useEffect(() => {
       let active = true;
       Promise.all([
-        apiRequest("/admin/users?page=1&page_size=50"),
+        fetchUsersSafe(),
         apiRequest("/categories?include_inactive=true"),
-        apiRequest(`/audit-logs?${buildAuditParams()}`),
+        fetchAuditSafe(),
       ])
         .then((results) => {
           if (active) {
@@ -100,8 +134,11 @@
       return () => {
         active = false;
       };
-    }, [applyAdminData, buildAuditParams]);
+    }, [applyAdminData, fetchAuditSafe, fetchUsersSafe]);
 
+    const handleChangeRole = async (targetUser) => {
+      const nextRole = roleEdits[targetUser.id];
+      if (!nextRole || nextRole === targetUser.role) return;
     const handleChangeRole = async (targetUser) => {
       const nextRole = roleEdits[targetUser.id];
       if (!nextRole || nextRole === targetUser.role) return;
@@ -112,10 +149,15 @@
         await apiRequest(`/admin/users/${targetUser.id}`, {
           method: "PATCH",
           body: JSON.stringify({ role: nextRole }),
+        await apiRequest(`/admin/users/${targetUser.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ role: nextRole }),
         });
+        setSuccess(`Changed role for ${targetUser.email} to ${nextRole}.`);
         setSuccess(`Changed role for ${targetUser.email} to ${nextRole}.`);
         await loadAll();
       } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Failed to change user role.");
         setError(err instanceof ApiError ? err.message : "Failed to change user role.");
       } finally {
         setBusy(false);
@@ -206,7 +248,7 @@
             <div>
               <h3 className="fw-bold mb-1">Admin & Audit Control</h3>
               <p className="text-secondary small mb-0">
-                Manage user roles, active status, approver spend limits, categories, and audit logs.
+                  Manage user roles, active status, approver spend limits, categories, and audit logs.
               </p>
             </div>
             <div className="d-flex gap-2">
@@ -273,7 +315,7 @@
                                 </span>
                               </td>
                               <td>
-                                {u.role === "APPROVER" ? (
+                                {u.role === "APPROVER" || u.role === "SENIOR_FINANCE_APPROVER" ? (
                                   <div className="input-group input-group-sm" style={{ maxWidth: 180 }}>
                                     <input
                                       type="number"
@@ -323,6 +365,33 @@
                                   </select>
                                   <button
                                     type="button"
+                                    disabled={busy || isSelf || selectedRole === u.role}
+                                    onClick={() => handleChangeRole(u)}
+                                    className="btn btn-sm btn-outline-warning rounded-pill text-nowrap"
+                                  >
+                                    Change Role
+                                  </button>
+                                </div>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  disabled={busy || isSelf}
+                                  onClick={() => handleToggleUser(u)}
+                                  className={`btn btn-sm rounded-pill ${
+                                    u.is_active
+                                      ? "btn-outline-danger"
+                                      : "btn-outline-success"
+                                  }`}
+                                >
+                                  {u.is_active ? "Deactivate" : "Activate"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                                     disabled={busy || isSelf || selectedRole === u.role}
                                     onClick={() => handleChangeRole(u)}
                                     className="btn btn-sm btn-outline-warning rounded-pill text-nowrap"

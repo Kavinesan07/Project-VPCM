@@ -1,13 +1,18 @@
-from datetime import datetime, timezone
+import csv
+import io
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select, true
-from sqlalchemy.orm import Session
-
 from app.core.exceptions import AppError
+from app.core.rbac import (
+    ensure_rbac_seeded,
+    get_user_role_names,
+    sync_user_roles,
+)
 from app.core.security import hash_password
 from app.dbmodel.enums import (
+    PurchaseOrderStatus,
     PurchaseStatus,
     QuotationStatus,
     RequirementStatus,
@@ -15,6 +20,7 @@ from app.dbmodel.enums import (
     VendorStatus,
 )
 from app.dbmodel.models import (
+    ApprovalPolicy,
     AuditLog,
     Category,
     Invitation,
@@ -24,15 +30,21 @@ from app.dbmodel.models import (
     Requirement,
     User,
     Vendor,
+    VendorDocument,
 )
 from app.schemas.admin import (
     AdminUserCreateRequest,
     AdminUserPatchRequest,
+    ApprovalPolicyUpdateRequest,
     AuditLogOut,
     CategoryPatchRequest,
     DashboardOut,
 )
 from app.schemas.auth import UserOut
+from app.services.audit_helper import write_audit
+from app.services.auth_service import build_user_out
+from sqlalchemy import func, select, true
+from sqlalchemy.orm import Session
 
 
 def list_users(
@@ -58,7 +70,7 @@ def list_users(
         ).all()
     )
     return {
-        "items": [UserOut.model_validate(u) for u in rows],
+        "items": [build_user_out(db, u) for u in rows],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -67,7 +79,7 @@ def list_users(
 
 def create_internal_user(
     db: Session, admin: User, payload: AdminUserCreateRequest
-) -> User:
+) -> UserOut:
     existing = db.scalar(select(User).where(func.lower(User.email) == payload.email))
     if existing is not None:
         raise AppError(
@@ -77,63 +89,47 @@ def create_internal_user(
             details=[{"field": "email", "message": "Email must be unique."}],
         )
 
+    roles_list = [r.value for r in (payload.roles or [payload.role])]
+    if UserRole.VENDOR.value in roles_list:
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="Vendor role cannot be assigned to internal users.",
+        )
+
     user = User(
         email=payload.email,
         password_hash=hash_password(payload.password),
         full_name=payload.full_name,
-        role=payload.role.value,
+        role=roles_list[0],
         is_active=payload.is_active,
+        must_change_password=payload.must_change_password,
+        email_verified=True,
         approval_limit=payload.approval_limit,
     )
     db.add(user)
     db.flush()
+    assigned = sync_user_roles(db, user, roles_list)
 
-    db.add(
-        AuditLog(
-            actor_id=admin.id,
-            action="USER_CREATED",
-            entity_type="USER",
-            entity_id=str(user.id),
-            details={"email": user.email, "role": user.role},
-        )
+    write_audit(
+        db,
+        actor_id=admin.id,
+        action="USER_CREATED",
+        entity_type="USER",
+        entity_id=user.id,
+        details={"email": user.email, "roles": assigned},
     )
     db.commit()
     db.refresh(user)
-    return user
+    return build_user_out(db, user)
 
 
 def update_user(
     db: Session, admin: User, user_id: int, payload: AdminUserPatchRequest
-) -> User:
+) -> UserOut:
     user = db.get(User, user_id)
     if user is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="User not found.")
-
-    if "role" in payload.model_fields_set and payload.role is not None:
-        if user.id == admin.id and payload.role.value != user.role:
-            raise AppError(
-                status_code=403,
-                code="FORBIDDEN",
-                message="You cannot change your own admin role.",
-            )
-        old_role = user.role
-        new_role = payload.role.value
-        if old_role != new_role:
-            user.role = new_role
-            if new_role == UserRole.APPROVER.value:
-                if "approval_limit" not in payload.model_fields_set and user.approval_limit is None:
-                    user.approval_limit = Decimal("50000.00")
-            else:
-                user.approval_limit = None
-            db.add(
-                AuditLog(
-                    actor_id=admin.id,
-                    action="USER_ROLE_CHANGED",
-                    entity_type="USER",
-                    entity_id=str(user.id),
-                    details={"from_role": old_role, "to_role": new_role},
-                )
-            )
 
     if "is_active" in payload.model_fields_set and payload.is_active is not None:
         if user.id == admin.id and payload.is_active is False:
@@ -142,21 +138,93 @@ def update_user(
                 code="FORBIDDEN",
                 message="You cannot deactivate your own admin account.",
             )
+        if "roles" in payload.model_fields_set or (
+            "role" in payload.model_fields_set
+            and payload.role is not None
+            and payload.role.value != user.role
+        ):
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="You cannot change your own roles.",
+            )
+        if "approval_limit" in payload.model_fields_set:
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="You cannot change your own approval limit.",
+            )
+
+    if "is_active" in payload.model_fields_set and payload.is_active is not None:
         old_active = user.is_active
         user.is_active = payload.is_active
         if old_active != user.is_active:
-            db.add(
-                AuditLog(
-                    actor_id=admin.id,
-                    action="USER_STATUS_CHANGED",
-                    entity_type="USER",
-                    entity_id=str(user.id),
-                    details={"from_active": old_active, "to_active": user.is_active},
-                )
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="USER_STATUS_CHANGED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={"from_active": old_active, "to_active": user.is_active},
+            )
+
+    requested_roles: list[str] | None = None
+    if "roles" in payload.model_fields_set and payload.roles is not None:
+        requested_roles = [r.value for r in payload.roles]
+        if not requested_roles or UserRole.VENDOR.value in requested_roles:
+            raise AppError(
+                status_code=422,
+                code="VALIDATION_ERROR",
+                message="Provide 1+ non-vendor roles.",
+            )
+    elif "role" in payload.model_fields_set and payload.role is not None:
+        requested_roles = [payload.role.value]
+
+    if requested_roles is not None:
+        old_role = user.role
+        old_roles = get_user_role_names(db, user)
+        sync_user_roles(db, user, requested_roles)
+        if set(requested_roles) & {
+            UserRole.APPROVER.value,
+            UserRole.SENIOR_FINANCE_APPROVER.value,
+        }:
+            if "approval_limit" not in payload.model_fields_set and user.approval_limit is None:
+                user.approval_limit = Decimal("50000.00")
+        else:
+            user.approval_limit = None
+        if old_role != user.role:
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="USER_ROLE_CHANGED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={"from_role": old_role, "to_role": user.role},
+            )
+        added = sorted(set(requested_roles) - old_roles)
+        removed = sorted(old_roles - set(requested_roles))
+        if added:
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="ROLE_ASSIGNED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={"roles": added},
+            )
+        if removed:
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="ROLE_REVOKED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={"roles": removed},
             )
 
     if "approval_limit" in payload.model_fields_set:
-        if user.role != UserRole.APPROVER.value:
+        user_roles = get_user_role_names(db, user)
+        if not (user_roles & {UserRole.APPROVER.value, UserRole.SENIOR_FINANCE_APPROVER.value}):
             raise AppError(
                 status_code=422,
                 code="VALIDATION_ERROR",
@@ -166,25 +234,27 @@ def update_user(
         old_limit = user.approval_limit
         user.approval_limit = payload.approval_limit
         if old_limit != user.approval_limit:
-            db.add(
-                AuditLog(
-                    actor_id=admin.id,
-                    action="APPROVAL_LIMIT_CHANGED",
-                    entity_type="USER",
-                    entity_id=str(user.id),
-                    details={
-                        "from_limit": str(old_limit) if old_limit is not None else None,
-                        "to_limit": str(user.approval_limit) if user.approval_limit is not None else None,
-                    },
-                )
+            write_audit(
+                db,
+                actor_id=admin.id,
+                action="APPROVAL_LIMIT_CHANGED",
+                entity_type="USER",
+                entity_id=user.id,
+                details={
+                    "from_limit": str(old_limit) if old_limit is not None else None,
+                    "to_limit": str(user.approval_limit) if user.approval_limit is not None else None,
+                },
             )
+
+    if "must_change_password" in payload.model_fields_set and payload.must_change_password is not None:
+        user.must_change_password = payload.must_change_password
 
     if "full_name" in payload.model_fields_set and payload.full_name is not None:
         user.full_name = payload.full_name
 
     db.commit()
     db.refresh(user)
-    return user
+    return build_user_out(db, user)
 
 
 def update_category(
@@ -194,19 +264,71 @@ def update_category(
     if cat is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="Category not found.")
 
-    cat.is_active = payload.is_active
-    db.add(
-        AuditLog(
-            actor_id=admin.id,
-            action="CATEGORY_UPDATED",
-            entity_type="CATEGORY",
-            entity_id=str(cat.id),
-            details={"is_active": cat.is_active},
-        )
+    details: dict[str, Any] = {}
+    if payload.is_active is not None:
+        cat.is_active = payload.is_active
+        details["is_active"] = cat.is_active
+    if payload.over_delivery_tolerance_pct is not None:
+        cat.over_delivery_tolerance_pct = payload.over_delivery_tolerance_pct
+        details["over_delivery_tolerance_pct"] = str(cat.over_delivery_tolerance_pct)
+
+    write_audit(
+        db,
+        actor_id=admin.id,
+        action="CATEGORY_UPDATED",
+        entity_type="CATEGORY",
+        entity_id=cat.id,
+        details=details,
     )
     db.commit()
     db.refresh(cat)
     return cat
+
+
+def get_current_approval_policy(db: Session) -> ApprovalPolicy:
+    ensure_rbac_seeded(db)
+    policy = db.scalar(select(ApprovalPolicy).order_by(ApprovalPolicy.version.desc()))
+    assert policy is not None
+    return policy
+
+
+def update_approval_policy(
+    db: Session, admin: User, payload: ApprovalPolicyUpdateRequest
+) -> ApprovalPolicy:
+    current = get_current_approval_policy(db)
+    serialized = [
+        {
+            "max_amount": str(b.max_amount) if b.max_amount is not None else None,
+            "required_approvals": b.required_approvals,
+            "requires_senior_finance": b.requires_senior_finance,
+        }
+        for b in payload.bands
+    ]
+    new_policy = ApprovalPolicy(
+        version=current.version + 1,
+        bands=serialized,
+        updated_by=admin.id,
+    )
+    db.add(new_policy)
+    db.flush()
+    write_audit(
+        db,
+        actor_id=admin.id,
+        action="APPROVAL_POLICY_UPDATED",
+        entity_type="APPROVAL_POLICY",
+        entity_id=new_policy.id,
+        details={"version": new_policy.version, "bands": serialized},
+    )
+    db.commit()
+    db.refresh(new_policy)
+    return new_policy
+
+
+def _escape_csv_cell(val: Any) -> str:
+    text = "" if val is None else str(val)
+    if text and text[0] in ("=", "+", "-", "@"):
+        return f"'{text}"
+    return text
 
 
 def list_audit_logs(
@@ -215,6 +337,7 @@ def list_audit_logs(
     action: str | None = None,
     entity_type: str | None = None,
     actor_id: int | None = None,
+    request_id: str | None = None,
     from_date: datetime | None = None,
     to_date: datetime | None = None,
     page: int = 1,
@@ -232,12 +355,15 @@ def list_audit_logs(
     if actor_id is not None:
         stmt = stmt.where(AuditLog.actor_id == actor_id)
         count_stmt = count_stmt.where(AuditLog.actor_id == actor_id)
+    if request_id and request_id.strip():
+        stmt = stmt.where(AuditLog.request_id == request_id.strip())
+        count_stmt = count_stmt.where(AuditLog.request_id == request_id.strip())
     if from_date is not None:
-        dt = from_date.replace(tzinfo=timezone.utc) if from_date.tzinfo is None else from_date
+        dt = from_date.replace(tzinfo=UTC) if from_date.tzinfo is None else from_date
         stmt = stmt.where(AuditLog.created_at >= dt)
         count_stmt = count_stmt.where(AuditLog.created_at >= dt)
     if to_date is not None:
-        dt = to_date.replace(tzinfo=timezone.utc) if to_date.tzinfo is None else to_date
+        dt = to_date.replace(tzinfo=UTC) if to_date.tzinfo is None else to_date
         stmt = stmt.where(AuditLog.created_at <= dt)
         count_stmt = count_stmt.where(AuditLog.created_at <= dt)
 
@@ -257,11 +383,76 @@ def list_audit_logs(
             entity_type=log.entity_type,
             entity_id=log.entity_id,
             details=log.details,
+            request_id=log.request_id,
+            ip_address=log.ip_address,
+            user_agent=log.user_agent,
             created_at=log.created_at,
         )
         for log, email in rows
     ]
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def export_audit_logs_csv(
+    db: Session,
+    auditor: User,
+    *,
+    from_date: datetime,
+    to_date: datetime,
+    action: str | None = None,
+    entity_type: str | None = None,
+) -> str:
+    start = from_date.replace(tzinfo=UTC) if from_date.tzinfo is None else from_date.astimezone(UTC)
+    end = to_date.replace(tzinfo=UTC) if to_date.tzinfo is None else to_date.astimezone(UTC)
+    if end < start or (end - start) > timedelta(days=90):
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="Audit export date range must be between 0 and 90 days.",
+        )
+
+    stmt = (
+        select(AuditLog, User.email)
+        .outerjoin(User, User.id == AuditLog.actor_id)
+        .where(AuditLog.created_at >= start, AuditLog.created_at <= end)
+    )
+    if action and action.strip():
+        stmt = stmt.where(AuditLog.action == action.strip().upper())
+    if entity_type and entity_type.strip():
+        stmt = stmt.where(AuditLog.entity_type == entity_type.strip().upper())
+
+    rows = db.execute(
+        stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(50000)
+    ).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["id", "created_at", "actor_email", "action", "entity_type", "entity_id", "request_id", "details"]
+    )
+    for log, email in rows:
+        writer.writerow(
+            [
+                log.id,
+                log.created_at.isoformat(),
+                _escape_csv_cell(email),
+                _escape_csv_cell(log.action),
+                _escape_csv_cell(log.entity_type),
+                _escape_csv_cell(log.entity_id),
+                _escape_csv_cell(log.request_id),
+                _escape_csv_cell(log.details),
+            ]
+        )
+
+    write_audit(
+        db,
+        actor_id=auditor.id,
+        action="AUDIT_EXPORTED",
+        entity_type="AUDIT_LOG",
+        details={"rows": len(rows), "from": start.isoformat(), "to": end.isoformat()},
+    )
+    db.commit()
+    return buf.getvalue()
 
 
 def get_dashboard(db: Session, user: User) -> DashboardOut:
@@ -347,7 +538,47 @@ def get_dashboard(db: Session, user: User) -> DashboardOut:
             db.scalar(
                 select(func.count())
                 .select_from(Vendor)
-                .where(Vendor.status == VendorStatus.APPROVED.value)
+                .where(Vendor.status.in_([VendorStatus.ACTIVE.value, VendorStatus.APPROVED.value]))
+            )
+            or 0
+        )
+
+    elif role == UserRole.COMPLIANCE_MANAGER.value:
+        today = datetime.now(UTC).date()
+        warn_cutoff = today + timedelta(days=30)
+        counts["pending_decisions"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(Vendor)
+                .where(Vendor.status == VendorStatus.PENDING_COMPLIANCE_DECISION.value)
+            )
+            or 0
+        )
+        counts["restricted_vendors"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(Vendor)
+                .where(Vendor.status == VendorStatus.RESTRICTED.value)
+            )
+            or 0
+        )
+        counts["suspended_vendors"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(Vendor)
+                .where(Vendor.status == VendorStatus.SUSPENDED.value)
+            )
+            or 0
+        )
+        counts["expiring_within_30d"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(VendorDocument)
+                .where(
+                    VendorDocument.is_current == true(),
+                    VendorDocument.expires_on.is_not(None),
+                    VendorDocument.expires_on <= warn_cutoff,
+                )
             )
             or 0
         )
@@ -401,7 +632,7 @@ def get_dashboard(db: Session, user: User) -> DashboardOut:
             db.scalar(select(func.count()).select_from(PurchaseOrder)) or 0
         )
 
-    elif role == UserRole.APPROVER.value:
+    elif role in (UserRole.APPROVER.value, UserRole.SENIOR_FINANCE_APPROVER.value):
         if user.approval_limit is not None:
             counts["waiting_approval"] = (
                 db.scalar(
@@ -428,6 +659,39 @@ def get_dashboard(db: Session, user: User) -> DashboardOut:
             db.scalar(select(func.count()).select_from(PurchaseOrder)) or 0
         )
 
+    elif role == UserRole.RECEIVING_OFFICER.value:
+        counts["assigned_pos"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(PurchaseOrder)
+                .where(
+                    PurchaseOrder.receiving_officer_id == user.id,
+                    PurchaseOrder.status.in_(
+                        [
+                            PurchaseOrderStatus.ACKNOWLEDGED.value,
+                            PurchaseOrderStatus.PARTIALLY_RECEIVED.value,
+                        ]
+                    ),
+                )
+            )
+            or 0
+        )
+        counts["total_assigned_pos"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(PurchaseOrder)
+                .where(PurchaseOrder.receiving_officer_id == user.id)
+            )
+            or 0
+        )
+
+    elif role == UserRole.AUDITOR.value:
+        counts["audit_logs"] = db.scalar(select(func.count()).select_from(AuditLog)) or 0
+        counts["total_vendors"] = db.scalar(select(func.count()).select_from(Vendor)) or 0
+        counts["total_purchase_orders"] = (
+            db.scalar(select(func.count()).select_from(PurchaseOrder)) or 0
+        )
+
     elif role == UserRole.ADMIN.value:
         counts["total_users"] = db.scalar(select(func.count()).select_from(User)) or 0
         counts["active_users"] = (
@@ -441,6 +705,5 @@ def get_dashboard(db: Session, user: User) -> DashboardOut:
         counts["total_purchase_orders"] = (
             db.scalar(select(func.count()).select_from(PurchaseOrder)) or 0
         )
-        counts["audit_logs"] = db.scalar(select(func.count()).select_from(AuditLog)) or 0
 
     return DashboardOut(role=role, counts=counts)

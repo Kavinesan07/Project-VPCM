@@ -2,9 +2,6 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select, true
-from sqlalchemy.orm import Session
-
 from app.core.clock import now_utc
 from app.core.config import settings
 from app.core.exceptions import AppError
@@ -30,6 +27,8 @@ from app.schemas.requirement import (
     RequirementListItemOut,
     RequirementPatchRequest,
 )
+from sqlalchemy import delete, func, select, true
+from sqlalchemy.orm import Session
 
 REQUIREMENT_TRANSITIONS: dict[tuple[str, str], str] = {
     (RequirementStatus.DRAFT.value, "publish"): RequirementStatus.PUBLISHED.value,

@@ -1,6 +1,3 @@
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.orm import Session
-
 from app.core.dependencies import get_current_user
 from app.core.permissions import require_roles
 from app.database import get_db
@@ -18,6 +15,8 @@ from app.schemas.requirement import (
     RequirementPatchRequest,
 )
 from app.services import requirement_service
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Requirements"])
 

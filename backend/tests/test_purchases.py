@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, hash_password
 from app.dbmodel.enums import UserRole, VendorStatus
-from app.dbmodel.models import Category, Purchase, PurchaseApproval, PurchaseOrder, User, Vendor
+from app.dbmodel.models import AuditLog, Category, Purchase, PurchaseApproval, User, Vendor
 from app.services import purchase_service, quotation_service
 
 
@@ -317,6 +317,11 @@ def test_vendor_calling_approve_returns_403_and_no_row_created(
     )
     assert res.status_code == 403
     assert db.scalar(select(func.count()).select_from(PurchaseApproval)) == 0
+    denied_log = db.scalar(
+        select(AuditLog).where(AuditLog.action == "PERMISSION_DENIED")
+    )
+    assert denied_log is not None
+    assert denied_log.details["role"] == UserRole.VENDOR.value
 
 
 def test_large_purchase_limit_two_approvers_duplicate_and_po_issuance(
@@ -589,9 +594,11 @@ def test_admin_audit_logs_user_management_and_dashboard(
 ) -> None:
     _, proc_token = _create_user(db, "proc_dash@vpcm.com", UserRole.PROCUREMENT_OFFICER)
     _, admin_token = _create_user(db, "admin@vpcm.com", UserRole.ADMIN)
+    _, auditor_token = _create_user(db, "auditor@vpcm.com", UserRole.AUDITOR)
 
-    # Non-admin calling /audit-logs -> 403
+    # Non-auditor (including Admin per P2-2) calling /audit-logs -> 403
     assert client.get("/api/v1/audit-logs", headers=_headers(proc_token)).status_code == 403
+    assert client.get("/api/v1/audit-logs", headers=_headers(admin_token)).status_code == 403
 
     # Admin creates an approver and updates limit & active status
     created = client.post(
@@ -636,7 +643,7 @@ def test_admin_audit_logs_user_management_and_dashboard(
 
     logs = client.get(
         "/api/v1/audit-logs?action=APPROVAL_LIMIT_CHANGED",
-        headers=_headers(admin_token),
+        headers=_headers(auditor_token),
     )
     assert logs.status_code == 200
     assert logs.json()["total"] >= 1

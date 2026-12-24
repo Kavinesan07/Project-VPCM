@@ -1,8 +1,5 @@
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
 from app.core.clock import now_utc
 from app.core.config import settings
 from app.core.exceptions import AppError
@@ -41,6 +38,8 @@ from app.services.quotation_service import (
     _to_quotation_out,
     recalculate_requirement_scores,
 )
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 
 def _to_purchase_out(db: Session, purchase: Purchase) -> PurchaseOut:
