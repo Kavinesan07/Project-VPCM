@@ -1,3 +1,6 @@
+from fastapi import APIRouter, Depends, Query, Response, status
+from sqlalchemy.orm import Session
+
 from app.core.dependencies import get_current_user
 from app.core.permissions import require_roles
 from app.database import get_db
@@ -12,11 +15,14 @@ from app.schemas.requirement import (
     RequirementCancelRequest,
     RequirementCreateRequest,
     RequirementDetailOut,
+    RequirementItemInput,
+    RequirementItemOut,
+    RequirementItemPatchRequest,
     RequirementPatchRequest,
+    RequirementVersionOut,
 )
+from app.schemas.vendor import VersionCompareOut
 from app.services import requirement_service
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Requirements"])
 
@@ -68,7 +74,10 @@ def list_requirements(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
+            UserRole.SENIOR_FINANCE_APPROVER,
+            UserRole.AUDITOR,
             UserRole.ADMIN,
         )
     ),
@@ -91,7 +100,10 @@ def get_requirement(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
+            UserRole.SENIOR_FINANCE_APPROVER,
+            UserRole.AUDITOR,
             UserRole.ADMIN,
         )
     ),
@@ -109,6 +121,118 @@ def update_requirement(
 ) -> RequirementDetailOut:
     return requirement_service.update_requirement_draft(
         db, current_user, requirement_id, payload
+    )
+
+
+@router.get("/requirements/{requirement_id}/items", response_model=list[RequirementItemOut])
+def list_requirement_items(
+    requirement_id: int,
+    current_user: User = Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
+            UserRole.APPROVER,
+            UserRole.SENIOR_FINANCE_APPROVER,
+            UserRole.AUDITOR,
+            UserRole.ADMIN,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> list[RequirementItemOut]:
+    return requirement_service.list_requirement_items(db, current_user, requirement_id)
+
+
+@router.post(
+    "/requirements/{requirement_id}/items",
+    response_model=RequirementItemOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_requirement_item(
+    requirement_id: int,
+    payload: RequirementItemInput,
+    current_user: User = Depends(require_roles(UserRole.PROCUREMENT_OFFICER)),
+    db: Session = Depends(get_db),
+) -> RequirementItemOut:
+    return requirement_service.add_requirement_item(db, current_user, requirement_id, payload)
+
+
+@router.patch(
+    "/requirements/{requirement_id}/items/{item_id}",
+    response_model=RequirementItemOut,
+)
+def update_requirement_item(
+    requirement_id: int,
+    item_id: int,
+    payload: RequirementItemPatchRequest,
+    current_user: User = Depends(require_roles(UserRole.PROCUREMENT_OFFICER)),
+    db: Session = Depends(get_db),
+) -> RequirementItemOut:
+    return requirement_service.update_requirement_item(
+        db, current_user, requirement_id, item_id, payload
+    )
+
+
+@router.delete(
+    "/requirements/{requirement_id}/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_requirement_item(
+    requirement_id: int,
+    item_id: int,
+    current_user: User = Depends(require_roles(UserRole.PROCUREMENT_OFFICER)),
+    db: Session = Depends(get_db),
+) -> Response:
+    requirement_service.delete_requirement_item(db, current_user, requirement_id, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/requirements/{requirement_id}/versions",
+    response_model=list[RequirementVersionOut],
+)
+def list_requirement_versions(
+    requirement_id: int,
+    current_user: User = Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
+            UserRole.APPROVER,
+            UserRole.SENIOR_FINANCE_APPROVER,
+            UserRole.AUDITOR,
+            UserRole.ADMIN,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> list[RequirementVersionOut]:
+    versions = requirement_service.list_requirement_versions(db, current_user, requirement_id)
+    return [RequirementVersionOut.model_validate(v) for v in versions]
+
+
+@router.get(
+    "/requirements/{requirement_id}/versions/compare",
+    response_model=VersionCompareOut,
+)
+def compare_requirement_versions(
+    requirement_id: int,
+    from_version: int = Query(..., alias="from", ge=1),
+    to_version: int = Query(..., alias="to", ge=1),
+    current_user: User = Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
+            UserRole.APPROVER,
+            UserRole.SENIOR_FINANCE_APPROVER,
+            UserRole.AUDITOR,
+            UserRole.ADMIN,
+        )
+    ),
+    db: Session = Depends(get_db),
+) -> VersionCompareOut:
+    return requirement_service.compare_requirement_versions(
+        db, current_user, requirement_id, from_version, to_version
     )
 
 
