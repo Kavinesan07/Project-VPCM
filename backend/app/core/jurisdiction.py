@@ -19,11 +19,13 @@ ALLOWED_DOCUMENT_TYPES = {
 }
 
 
+# ------------------------ Core (Masks bank account number showing last 4 digits only) || Used by: schemas/vendor.py, seed.py, services/vendor_service.py
 def mask_bank_account(account_number: str | None) -> str | None:
     if not account_number:
         return None
     return f"****{account_number[-4:]}"
 
 
+# ------------------------ Core (Rounds monetary Decimal values to 2 decimal places) || Used by: services/quotation_service.py, services/requirement_service.py
 def round_money(value: Decimal | int | str) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

@@ -24,6 +24,7 @@ from app.services import quotation_service
 router = APIRouter(tags=["Quotations"])
 
 
+# ------------------------ [READ] Route: GET /api/v1/invitations | Service: quotation_service.list_vendor_invitations | Schemas: VendorInvitationOut
 @router.get("/invitations", response_model=list[VendorInvitationOut])
 def list_my_invitations(
     current_user: User = Depends(require_roles(UserRole.VENDOR)),
@@ -32,6 +33,7 @@ def list_my_invitations(
     return quotation_service.list_vendor_invitations(db, current_user)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/invitations/{invitation_id}/quotation | Service: quotation_service.create_quotation_draft | Schemas: QuotationCreateRequest, QuotationOut
 @router.post(
     "/invitations/{invitation_id}/quotation",
     response_model=QuotationOut,
@@ -48,6 +50,7 @@ def create_quotation_draft(
     )
 
 
+# ------------------------ [READ] Route: GET /api/v1/quotations/{quotation_id} | Service: quotation_service.get_quotation | Schemas: QuotationOut
 @router.get("/quotations/{quotation_id}", response_model=QuotationOut)
 def get_quotation(
     quotation_id: int,
@@ -55,6 +58,7 @@ def get_quotation(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
             UserRole.SENIOR_FINANCE_APPROVER,
             UserRole.AUDITOR,
@@ -65,6 +69,7 @@ def get_quotation(
     return quotation_service.get_quotation(db, current_user, quotation_id)
 
 
+# ------------------------ [READ] Route: GET /api/v1/quotations/{quotation_id}/items | Service: quotation_service.list_quotation_items | Schemas: QuotationItemOut
 @router.get("/quotations/{quotation_id}/items", response_model=list[QuotationItemOut])
 def list_quotation_items(
     quotation_id: int,
@@ -72,6 +77,7 @@ def list_quotation_items(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
             UserRole.SENIOR_FINANCE_APPROVER,
             UserRole.AUDITOR,
@@ -82,6 +88,7 @@ def list_quotation_items(
     return quotation_service.list_quotation_items(db, current_user, quotation_id)
 
 
+# ------------------------ [UPDATE] Route: PUT /api/v1/quotations/{quotation_id}/items | Service: quotation_service.replace_quotation_items | Schemas: QuotationItemOut, QuotationItemsReplaceRequest
 @router.put("/quotations/{quotation_id}/items", response_model=list[QuotationItemOut])
 def replace_quotation_items(
     quotation_id: int,
@@ -92,6 +99,7 @@ def replace_quotation_items(
     return quotation_service.replace_quotation_items(db, current_user, quotation_id, payload)
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/quotations/{quotation_id}/items/{item_id} | Service: quotation_service.update_quotation_item | Schemas: QuotationItemOut, QuotationItemPatchRequest
 @router.patch("/quotations/{quotation_id}/items/{item_id}", response_model=QuotationItemOut)
 def update_quotation_item(
     quotation_id: int,
@@ -105,6 +113,7 @@ def update_quotation_item(
     )
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/quotations/{quotation_id} | Service: quotation_service.update_quotation_draft | Schemas: QuotationOut, QuotationPatchRequest
 @router.patch("/quotations/{quotation_id}", response_model=QuotationOut)
 def update_quotation(
     quotation_id: int,
@@ -117,6 +126,7 @@ def update_quotation(
     )
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/quotations/{quotation_id}/file | Service: quotation_service.upload_quotation_supporting_file | Schemas: QuotationOut
 @router.post("/quotations/{quotation_id}/file", response_model=QuotationOut)
 async def upload_quotation_file(
     quotation_id: int,
@@ -130,6 +140,7 @@ async def upload_quotation_file(
     )
 
 
+# ------------------------ [READ] Route: GET /api/v1/quotations/{quotation_id}/file/download | Service: quotation_service.get_quotation_file_for_download
 @router.get("/quotations/{quotation_id}/file/download")
 def download_quotation_file(
     quotation_id: int,
@@ -137,6 +148,7 @@ def download_quotation_file(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
             UserRole.SENIOR_FINANCE_APPROVER,
             UserRole.AUDITOR,
@@ -156,6 +168,7 @@ def download_quotation_file(
     )
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/quotations/{quotation_id}/submit | Service: quotation_service.submit_quotation | Schemas: QuotationOut
 @router.post("/quotations/{quotation_id}/submit", response_model=QuotationOut)
 def submit_quotation(
     quotation_id: int,
@@ -165,6 +178,7 @@ def submit_quotation(
     return quotation_service.submit_quotation(db, current_user, quotation_id)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/quotations/{quotation_id}/revise | Service: quotation_service.revise_quotation | Schemas: QuotationOut, QuotationReviseRequest
 @router.post(
     "/quotations/{quotation_id}/revise",
     response_model=QuotationOut,
@@ -179,6 +193,7 @@ def revise_quotation(
     return quotation_service.revise_quotation(db, current_user, quotation_id, payload)
 
 
+# ------------------------ [READ] Route: GET /api/v1/quotations/{quotation_id}/versions | Service: quotation_service.list_quotation_versions | Schemas: QuotationVersionOut
 @router.get(
     "/quotations/{quotation_id}/versions",
     response_model=list[QuotationVersionOut],
@@ -189,6 +204,7 @@ def list_quotation_versions(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
             UserRole.SENIOR_FINANCE_APPROVER,
             UserRole.AUDITOR,
@@ -200,6 +216,7 @@ def list_quotation_versions(
     return [QuotationVersionOut.model_validate(v) for v in versions]
 
 
+# ------------------------ [READ] Route: GET /api/v1/quotations/{quotation_id}/versions/compare | Service: quotation_service.compare_quotation_versions | Schemas: VersionCompareOut
 @router.get(
     "/quotations/{quotation_id}/versions/compare",
     response_model=VersionCompareOut,
@@ -212,6 +229,7 @@ def compare_quotation_versions(
         require_roles(
             UserRole.VENDOR,
             UserRole.PROCUREMENT_OFFICER,
+            UserRole.EVALUATOR,
             UserRole.APPROVER,
             UserRole.SENIOR_FINANCE_APPROVER,
             UserRole.AUDITOR,
@@ -224,6 +242,7 @@ def compare_quotation_versions(
     )
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id}/quotations | Service: quotation_service.list_requirement_quotations | Schemas: RequirementQuotationsResponse
 @router.get(
     "/requirements/{requirement_id}/quotations",
     response_model=RequirementQuotationsResponse,
@@ -231,13 +250,14 @@ def compare_quotation_versions(
 def list_requirement_quotations(
     requirement_id: int,
     current_user: User = Depends(
-        require_roles(UserRole.PROCUREMENT_OFFICER, UserRole.AUDITOR)
+        require_roles(UserRole.PROCUREMENT_OFFICER, UserRole.EVALUATOR, UserRole.AUDITOR)
     ),
     db: Session = Depends(get_db),
 ) -> RequirementQuotationsResponse:
     return quotation_service.list_requirement_quotations(db, current_user, requirement_id)
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/requirements/{requirement_id}/close-quotations | Service: quotation_service.close_quotations | Schemas: RequirementDetailOut
 @router.post(
     "/requirements/{requirement_id}/close-quotations",
     response_model=RequirementDetailOut,

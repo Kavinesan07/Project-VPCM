@@ -2,6 +2,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import func, select, true
+from sqlalchemy.orm import Session
+
 from app.core.encryption import decrypt_bank_account, encrypt_bank_account
 from app.core.exceptions import AppError
 from app.core.jurisdiction import mask_bank_account
@@ -34,8 +37,6 @@ from app.services.storage_service import (
     save_document,
     validate_upload_file,
 )
-from sqlalchemy import func, select, true
-from sqlalchemy.orm import Session
 
 # Explicit state machine (§6 + P2-4)
 VENDOR_TRANSITIONS: dict[tuple[str, str], str] = {
@@ -79,6 +80,7 @@ REQUIRED_PROFILE_FIELDS = [
 ]
 
 
+# ----------------------------------------- Internal helper (_masked_bank_for_vendor) | Used by: _build_snapshot, _to_vendor_out
 def _masked_bank_for_vendor(vendor: Vendor) -> str | None:
     if vendor.bank_account_last4:
         return f"****{vendor.bank_account_last4}"
@@ -86,6 +88,7 @@ def _masked_bank_for_vendor(vendor: Vendor) -> str | None:
     return mask_bank_account(plain)
 
 
+# --------------------------------------------------------------------- Service helper | Used by: services/compliance_service.py
 def _build_snapshot(vendor: Vendor) -> dict[str, Any]:
     return {
         "legal_name": vendor.legal_name,
@@ -105,6 +108,7 @@ def _build_snapshot(vendor: Vendor) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------- Service helper | Used by: services/compliance_service.py
 def _current_documents(db: Session, vendor_id: int) -> list[VendorDocument]:
     return list(
         db.scalars(
@@ -115,6 +119,7 @@ def _current_documents(db: Session, vendor_id: int) -> list[VendorDocument]:
     )
 
 
+# --------------------------------------------------------------------- Service helper | Used by: services/compliance_service.py
 def _to_vendor_out(db: Session, vendor: Vendor) -> VendorOut:
     docs = _current_documents(db, vendor.id)
     data = {col: getattr(vendor, col) for col in VendorOut.model_fields if col != "documents"}
@@ -123,6 +128,7 @@ def _to_vendor_out(db: Session, vendor: Vendor) -> VendorOut:
     return VendorOut.model_validate(data)
 
 
+# --------------------------------------------------------------------- Service helper | Used by: services/compliance_service.py
 def _get_own_vendor(db: Session, user: User, *, require_owner: bool = False) -> Vendor:
     vendor_id, member_role = resolve_vendor_context(db, user)
     if not vendor_id:
@@ -139,6 +145,7 @@ def _get_own_vendor(db: Session, user: User, *, require_owner: bool = False) -> 
     return vendor
 
 
+# --------------------------------------------------------------------- Service helper | Used by: services/compliance_service.py
 def _require_assigned_verifier(vendor: Vendor, officer: User) -> None:
     if vendor.status != VendorStatus.UNDER_VERIFICATION.value:
         raise AppError(
@@ -154,11 +161,13 @@ def _require_assigned_verifier(vendor: Vendor, officer: User) -> None:
         )
 
 
+# ------------------------------------------------------------------- Used by routes: GET /api/v1/vendors/me (vendors.py) [READ]
 def get_own_vendor_profile(db: Session, user: User) -> VendorOut:
     vendor = _get_own_vendor(db, user)
     return _to_vendor_out(db, vendor)
 
 
+# --------------------------------------------------------------- Used by routes: PATCH /api/v1/vendors/me (vendors.py) [UPDATE]
 def update_own_vendor_profile(db: Session, user: User, payload: VendorPatchRequest) -> VendorOut:
     vendor_id, member_role = resolve_vendor_context(db, user)
     if not vendor_id:
@@ -274,6 +283,7 @@ def update_own_vendor_profile(db: Session, user: User, payload: VendorPatchReque
     return _to_vendor_out(db, vendor)
 
 
+# ------------------------------------------------------ Used by routes: POST /api/v1/vendors/me/documents (vendors.py) [CREATE]
 def upload_vendor_document(
     db: Session,
     user: User,
@@ -292,32 +302,37 @@ def upload_vendor_document(
             message=f"Documents cannot be uploaded while vendor is in status {vendor.status}.",
         )
 
+    is_change_request_proof = (
+        vendor.status in RENEWAL_UPLOAD_STATUSES and document_type == DocumentType.BANK_PROOF
+    )
     if vendor.status in RENEWAL_UPLOAD_STATUSES and document_type not in (
         DocumentType.REGISTRATION_CERTIFICATE,
         DocumentType.TAX_CERTIFICATE,
+        DocumentType.BANK_PROOF,
     ):
         raise AppError(
             status_code=409,
             code="INVALID_TRANSITION",
-            message="Bank proof updates for active vendors must use change requests.",
+            message="Unsupported document update for vendor in active compliance state.",
         )
 
     ext, content_type = validate_upload_file(original_filename, content)
     stored_ref = save_document(ext, content, subfolder="vendors")
 
     try:
-        previous_docs = list(
-            db.scalars(
-                select(VendorDocument).where(
-                    VendorDocument.vendor_id == vendor.id,
-                    VendorDocument.document_type == document_type.value,
-                    VendorDocument.is_current == true(),
-                )
-            ).all()
-        )
-        for prev in previous_docs:
-            prev.is_current = False
-        db.flush()
+        if not is_change_request_proof:
+            previous_docs = list(
+                db.scalars(
+                    select(VendorDocument).where(
+                        VendorDocument.vendor_id == vendor.id,
+                        VendorDocument.document_type == document_type.value,
+                        VendorDocument.is_current == true(),
+                    )
+                ).all()
+            )
+            for prev in previous_docs:
+                prev.is_current = False
+            db.flush()
 
         doc = VendorDocument(
             vendor_id=vendor.id,
@@ -326,7 +341,7 @@ def upload_vendor_document(
             stored_filename=stored_ref,
             content_type=content_type,
             file_size=len(content),
-            is_current=True,
+            is_current=not is_change_request_proof,
             expires_on=expires_on,
             decision=None,
             decision_comment=None,
@@ -368,6 +383,7 @@ def upload_vendor_document(
         raise
 
 
+# --------------------------------------------------------- Used by routes: POST /api/v1/vendors/me/submit (vendors.py) [ACTION]
 def submit_own_vendor_profile(db: Session, user: User) -> VendorOut:
     if not user.email_verified:
         raise AppError(
@@ -439,6 +455,7 @@ def submit_own_vendor_profile(db: Session, user: User) -> VendorOut:
     return _to_vendor_out(db, vendor)
 
 
+# ---------------------------------------------------------------------- Used by routes: GET /api/v1/vendors (vendors.py) [READ]
 def list_vendors(
     db: Session,
     viewer: User,
@@ -483,6 +500,7 @@ def list_vendors(
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
+# ------------------------ Used by routes: GET /api/v2/vendors/{vendor_id} (v2_vendors.py) [READ]; GET /api/v1/vendors/{vendor_id} (vendors.py) [READ]
 def get_vendor_detail(db: Session, viewer: User, vendor_id: int) -> VendorOut:
     viewer_roles = get_user_role_names(db, viewer)
     if viewer_roles == {UserRole.VENDOR.value}:
@@ -511,6 +529,7 @@ def get_vendor_detail(db: Session, viewer: User, vendor_id: int) -> VendorOut:
     return _to_vendor_out(db, vendor)
 
 
+# ------------------------------------------------- Used by routes: GET /api/v1/vendors/{vendor_id}/versions (vendors.py) [READ]
 def list_vendor_versions(db: Session, viewer: User, vendor_id: int) -> list[VendorVersion]:
     viewer_roles = get_user_role_names(db, viewer)
     if viewer_roles == {UserRole.VENDOR.value}:
@@ -531,6 +550,7 @@ def list_vendor_versions(db: Session, viewer: User, vendor_id: int) -> list[Vend
     )
 
 
+# -------------------------------------------------- Used by routes: GET /api/v1/documents/{doc_id}/download (vendors.py) [READ]
 def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[VendorDocument, bytes]:
     doc = db.get(VendorDocument, doc_id)
     if doc is None:
@@ -556,6 +576,7 @@ def get_document_for_download(db: Session, viewer: User, doc_id: int) -> tuple[V
     return doc, content
 
 
+# ------------------------------------ Used by routes: POST /api/v1/vendors/{vendor_id}/start-verification (vendors.py) [ACTION]
 def start_verification(db: Session, officer: User, vendor_id: int) -> VendorOut:
     vendor = db.get(Vendor, vendor_id)
     if vendor is None:
@@ -593,6 +614,7 @@ def start_verification(db: Session, officer: User, vendor_id: int) -> VendorOut:
     return _to_vendor_out(db, vendor)
 
 
+# --------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/documents/{doc_id}/decision (vendors.py) [ACTION]
 def decide_document(
     db: Session,
     officer: User,
@@ -654,6 +676,7 @@ def decide_document(
     return doc
 
 
+# ------------------------------------------------ Used by routes: POST /api/v1/vendors/{vendor_id}/return (vendors.py) [ACTION]
 def return_vendor(
     db: Session,
     officer: User,
@@ -693,6 +716,7 @@ def return_vendor(
     return _to_vendor_out(db, vendor)
 
 
+# ----------------------------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/approve (vendors.py) [ACTION]
 def approve_vendor(
     db: Session,
     officer: User,
@@ -745,6 +769,7 @@ def approve_vendor(
     return _to_vendor_out(db, vendor)
 
 
+# ------------------------------------------------ Used by routes: POST /api/v1/vendors/{vendor_id}/reject (vendors.py) [ACTION]
 def reject_vendor(
     db: Session,
     officer: User,

@@ -1,43 +1,64 @@
-# VPCM Phase 1 — State Diagrams
+# VPCM Phase 2 — State Diagrams
 
-All transitions are enforced server-side in service-layer transition tables. Any invalid transition returns `409 INVALID_TRANSITION`.
+All workflow state transitions are validated server-side in the service layer. Invalid transitions return HTTP `409 INVALID_TRANSITION`.
 
-## 1. Vendor Onboarding State Machine
+## 1. Vendor Onboarding & Compliance State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT : POST /auth/register-vendor
-    DRAFT --> SUBMITTED : POST /vendors/me/submit
+    [*] --> DRAFT : POST /auth/register-vendor (v1 or v2)
+    DRAFT --> SUBMITTED : POST /vendors/me/submit (OWNER only; email verified in v2)
     SUBMITTED --> UNDER_VERIFICATION : POST /vendors/{id}/start-verification
     UNDER_VERIFICATION --> NEEDS_CORRECTION : POST /vendors/{id}/return
-    UNDER_VERIFICATION --> APPROVED : POST /vendors/{id}/approve
-    UNDER_VERIFICATION --> REJECTED : POST /vendors/{id}/reject
-    NEEDS_CORRECTION --> SUBMITTED : POST /vendors/me/submit (returns to same verifier)
-    APPROVED --> [*]
-    REJECTED --> [*]
+    UNDER_VERIFICATION --> REJECTED : POST /vendors/{id}/reject (verifier early reject)
+    UNDER_VERIFICATION --> PENDING_COMPLIANCE_DECISION : POST /vendors/{id}/recommend (APPROVE / REJECT)
+    NEEDS_CORRECTION --> SUBMITTED : POST /vendors/me/submit
+    PENDING_COMPLIANCE_DECISION --> UNDER_VERIFICATION : POST /vendors/{id}/final-decision (RETURN_TO_VERIFIER)
+    PENDING_COMPLIANCE_DECISION --> ACTIVE : POST /vendors/{id}/final-decision (APPROVE, different user)
+    PENDING_COMPLIANCE_DECISION --> REJECTED : POST /vendors/{id}/final-decision (REJECT, different user)
+    ACTIVE --> RESTRICTED : Daily compliance_check job (document expired)
+    RESTRICTED --> ACTIVE : Renewal document verified (automatic reinstatement)
+    ACTIVE --> SUSPENDED : POST /vendors/{id}/suspend (Compliance Manager)
+    RESTRICTED --> SUSPENDED : POST /vendors/{id}/suspend (Compliance Manager)
+    SUSPENDED --> ACTIVE : POST /vendors/{id}/reinstate (Compliance Manager + valid docs)
 ```
 
-- `PATCH /vendors/me` (with optimistic `version` check) is allowed only in `DRAFT` and `NEEDS_CORRECTION`.
-- Submitting requires all mandatory profile fields, `declaration_accepted=true`, and current `REGISTRATION_CERTIFICATE`, `TAX_CERTIFICATE`, and `BANK_PROOF` uploads.
-- Approving requires all 3 current documents to be `VERIFIED`.
+- Only `ACTIVE` (or legacy `APPROVED`) vendors may be invited or create/revise/submit quotations.
+- `APPROVED` Phase 1 vendors are migrated to `ACTIVE` by Alembic revision `827df0771850`.
+- Profile changes (`PROFILE` / `BANK`) use `vendor_change_requests`; `BANK` changes require both Verification Officer approval and Compliance Manager approval before taking effect.
 
-## 2. Requirement & Procurement Lifecycle
+## 2. Requirement, Evaluation & Approval Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT : POST /requirements
-    DRAFT --> PUBLISHED : POST /requirements/{id}/publish (>=2 invited APPROVED vendors, valid deadline >= +24h)
-    PUBLISHED --> UNDER_EVALUATION : POST /requirements/{id}/close-quotations (server time >= deadline, >=1 submitted quote)
-    UNDER_EVALUATION --> PENDING_APPROVAL : POST /requirements/{id}/recommend (all submitted quotes scored)
-    PENDING_APPROVAL --> UNDER_EVALUATION : POST /purchases/{id}/reject (rejected quote cannot be re-recommended)
-    PENDING_APPROVAL --> APPROVED : POST /purchases/{id}/approve (1 approval <= 100k; 2 approvals > 100k)
-    APPROVED --> ORDERED : POST /purchases/{id}/purchase-order
+    [*] --> DRAFT : POST /requirements (1-20 items + 2-5 criteria)
+    DRAFT --> PUBLISHED : POST /requirements/{id}/publish (>=2 invited ACTIVE vendors, valid deadline)
+    PUBLISHED --> UNDER_EVALUATION : POST /requirements/{id}/close-quotations (>=1 submitted quote)
+    UNDER_EVALUATION --> PENDING_APPROVAL : POST /requirements/{id}/recommend (all panel evaluators submitted, >=2 non-conflicted per quote)
+    PENDING_APPROVAL --> UNDER_EVALUATION : POST /purchases/{id}/reject -> POST /purchases/{id}/new-round
+    PENDING_APPROVAL --> APPROVED : POST /purchases/{id}/approve (Band 1/2/3 + Senior Finance if > 500k)
+    APPROVED --> ORDERED : POST /purchases/{id}/purchase-order (vendor ACTIVE + Receiving Officer assigned)
     DRAFT --> CANCELLED : POST /requirements/{id}/cancel
     PUBLISHED --> CANCELLED : POST /requirements/{id}/cancel
     UNDER_EVALUATION --> CANCELLED : POST /requirements/{id}/cancel
 ```
 
-## 3. Quotation & Purchase States
+## 3. Quotation Revision State Machine
 
-- **Quotation:** `DRAFT -> SUBMITTED` (locked once submitted; deadline enforced by server clock).
-- **Purchase:** `PENDING_APPROVAL -> APPROVED` (once `approvals_received >= required_approvals`) or `PENDING_APPROVAL -> REJECTED` (single rejection ends round).
+- `DRAFT -> SUBMITTED`: `POST /quotations/{id}/submit` (Vendor `OWNER` only; locked upon submission).
+- `SUBMITTED -> SUPERSEDED`: `POST /quotations/{id}/revise` while requirement is `PUBLISHED` and before deadline; creates next `DRAFT` revision (`uq_quotations_active_invitation` enforces a single non-superseded row per invitation).
+
+## 4. Purchase Order & Delivery Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> ISSUED : POST /purchases/{id}/purchase-order
+    ISSUED --> ACKNOWLEDGED : POST /purchase-orders/{id}/acknowledge (Vendor OWNER; overdue flag > 5 days)
+    ISSUED --> CANCELLED : POST /purchase-orders/{id}/cancel (Procurement Owner; 0 receipts)
+    ACKNOWLEDGED --> CANCELLED : POST /purchase-orders/{id}/cancel (Procurement Owner; 0 receipts)
+    ACKNOWLEDGED --> PARTIALLY_RECEIVED : POST /purchase-orders/{id}/receipts (outstanding > 0)
+    ACKNOWLEDGED --> FULLY_RECEIVED : POST /purchase-orders/{id}/receipts (all items outstanding = 0)
+    PARTIALLY_RECEIVED --> PARTIALLY_RECEIVED : Additional receipt or discrepancy write-off
+    PARTIALLY_RECEIVED --> FULLY_RECEIVED : Final receipt or discrepancy write-off completes items
+    FULLY_RECEIVED --> CLOSED : POST /purchase-orders/{id}/close (no open discrepancies; computes VendorPerformance)
+```

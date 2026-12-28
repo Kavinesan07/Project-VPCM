@@ -2,26 +2,29 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import select, true
+from sqlalchemy.orm import Session
+
 from app.core.permissions import require_roles
 from app.database import get_db
 from app.dbmodel.base import utc_now
 from app.dbmodel.enums import DocumentType, UserRole, VendorStatus
 from app.dbmodel.models import User, Vendor, VendorDocument, VendorPerformance
 from app.services import vendor_service
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from sqlalchemy import select, true
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["v2"])
 
 
+# ------------------------------------------------------- Route Schema (V2VendorStatusOut) | Used by: V2VendorOut, get_vendor_v2
 class V2VendorStatusOut(BaseModel):
     code: str
     label: str
     since: datetime
 
 
+# ------------------------------------------------------- Route Schema (V2DocumentOut) | Used by: V2ComplianceOut, get_vendor_v2
 class V2DocumentOut(BaseModel):
     type: str
     status: str | None = None
@@ -29,6 +32,7 @@ class V2DocumentOut(BaseModel):
     expired: bool = False
 
 
+# --------------------------------------------------------- Route Schema (V2ComplianceOut) | Used by: V2VendorOut, get_vendor_v2
 class V2ComplianceOut(BaseModel):
     is_eligible: bool
     documents: list[V2DocumentOut]
@@ -36,6 +40,7 @@ class V2ComplianceOut(BaseModel):
     issues: list[str]
 
 
+# -------------------------------------------------------- Route Schema (V2PerformanceOut) | Used by: V2VendorOut, get_vendor_v2
 class V2PerformanceOut(BaseModel):
     on_time_pct: str | None = None
     avg_quality_pct: str | None = None
@@ -43,6 +48,7 @@ class V2PerformanceOut(BaseModel):
     orders_12m: int = 0
 
 
+# -------------------------------------------------------------------------- Route Schema (V2VendorOut) | Used by: get_vendor_v2
 class V2VendorOut(BaseModel):
     id: str
     legal_name: str
@@ -53,6 +59,7 @@ class V2VendorOut(BaseModel):
     links: dict[str, str]
 
 
+# ------------------------------------ [READ] Route: GET /api/v2/vendors/{vendor_id} | Service: vendor_service.get_vendor_detail
 @router.get("/vendors/{vendor_id}", response_model=V2VendorOut)
 def get_vendor_v2(
     vendor_id: int,

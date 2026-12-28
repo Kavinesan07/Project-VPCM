@@ -1,5 +1,8 @@
 from datetime import datetime
 
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.orm import Session
+
 from app.core.dependencies import get_current_user
 from app.core.permissions import require_roles
 from app.core.rate_limit import limiter
@@ -19,12 +22,11 @@ from app.schemas.admin import (
 from app.schemas.auth import UserOut
 from app.schemas.requirement import CategoryOut
 from app.services import admin_service, compliance_service
-from fastapi import APIRouter, Depends, Query, Request, Response, status
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Admin, Audit & Dashboard"])
 
 
+# ------------------------ [READ] Route: GET /api/v1/admin/users || Service: admin_service.list_users || Schemas: PaginatedUsersOut
 @router.get("/admin/users", response_model=PaginatedUsersOut)
 def list_users(
     role: UserRole | None = Query(default=None),
@@ -37,6 +39,7 @@ def list_users(
     return PaginatedUsersOut(**result)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/admin/users | Service: admin_service.create_internal_user || Schemas: AdminUserCreateRequest, UserOut
 @router.post(
     "/admin/users",
     response_model=UserOut,
@@ -50,6 +53,7 @@ def create_internal_user(
     return admin_service.create_internal_user(db, current_user, payload)
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/admin/users/{user_id} | Service: admin_service.update_user || Schemas: AdminUserPatchRequest, UserOut
 @router.patch("/admin/users/{user_id}", response_model=UserOut)
 def update_user(
     user_id: int,
@@ -60,6 +64,7 @@ def update_user(
     return admin_service.update_user(db, current_user, user_id, payload)
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/categories/{category_id} | Service: admin_service.update_category || Schemas: CategoryOut, CategoryPatchRequest
 @router.patch("/categories/{category_id}", response_model=CategoryOut)
 def update_category(
     category_id: int,
@@ -71,6 +76,7 @@ def update_category(
     return CategoryOut.model_validate(cat)
 
 
+# ------------------------ [READ] Route: GET /api/v1/admin/approval-policy || Service: admin_service.get_current_approval_policy || Schemas: ApprovalPolicyOut
 @router.get("/admin/approval-policy", response_model=ApprovalPolicyOut)
 def get_approval_policy(
     _: User = Depends(require_roles(UserRole.ADMIN, UserRole.AUDITOR)),
@@ -80,6 +86,7 @@ def get_approval_policy(
     return ApprovalPolicyOut.model_validate(policy)
 
 
+# ------------------------ [UPDATE] Route: PUT /api/v1/admin/approval-policy | Service: admin_service.update_approval_policy | Schemas: ApprovalPolicyOut, ApprovalPolicyUpdateRequest
 @router.put("/admin/approval-policy", response_model=ApprovalPolicyOut)
 def update_approval_policy(
     payload: ApprovalPolicyUpdateRequest,
@@ -90,6 +97,7 @@ def update_approval_policy(
     return ApprovalPolicyOut.model_validate(policy)
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/admin/jobs/compliance-check || Service: compliance_service.run_compliance_check
 @router.post("/admin/jobs/compliance-check")
 def trigger_compliance_job(
     _: User = Depends(require_roles(UserRole.ADMIN)),
@@ -98,6 +106,7 @@ def trigger_compliance_job(
     return compliance_service.run_compliance_check(db)
 
 
+# ------------------------ [READ] Route: GET /api/v1/audit-logs | Service: admin_service.list_audit_logs | |Schemas: PaginatedAuditLogsOut
 @router.get("/audit-logs", response_model=PaginatedAuditLogsOut)
 def list_audit_logs(
     action: str | None = Query(default=None),
@@ -108,7 +117,7 @@ def list_audit_logs(
     to_date: datetime | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
-    _: User = Depends(require_roles(UserRole.AUDITOR)),
+    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.AUDITOR)),
     db: Session = Depends(get_db),
 ) -> PaginatedAuditLogsOut:
     result = admin_service.list_audit_logs(
@@ -125,6 +134,7 @@ def list_audit_logs(
     return PaginatedAuditLogsOut(**result)
 
 
+# ----------------------------------- [READ] Route: GET /api/v1/audit-logs/export | Service: admin_service.export_audit_logs_csv
 @router.get("/audit-logs/export")
 @limiter.limit("5/hour")
 def export_audit_logs(
@@ -133,7 +143,7 @@ def export_audit_logs(
     to_date: datetime = Query(..., alias="to"),
     action: str | None = Query(default=None),
     entity_type: str | None = Query(default=None),
-    current_user: User = Depends(require_roles(UserRole.AUDITOR)),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.AUDITOR)),
     db: Session = Depends(get_db),
 ) -> Response:
     csv_text = admin_service.export_audit_logs_csv(
@@ -151,6 +161,7 @@ def export_audit_logs(
     )
 
 
+# --------------------------- [READ] Route: GET /api/v1/dashboard || Service: admin_service.get_dashboard || Schemas: DashboardOut
 @router.get("/dashboard", response_model=DashboardOut)
 def get_dashboard(
     current_user: User = Depends(get_current_user),

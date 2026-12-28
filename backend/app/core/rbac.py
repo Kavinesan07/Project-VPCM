@@ -1,6 +1,9 @@
 from collections.abc import Iterable
 from decimal import Decimal
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from app.dbmodel.enums import UserRole, VendorMemberRole
 from app.dbmodel.models import (
     ApprovalPolicy,
@@ -11,8 +14,6 @@ from app.dbmodel.models import (
     UserRoleLink,
     VendorMember,
 )
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 ROLE_DESCRIPTIONS: dict[str, str] = {
     UserRole.VENDOR.value: "External supplier company user",
@@ -131,6 +132,8 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "admin.categories.manage",
         "admin.policies.manage",
         "admin.jobs.run",
+        "audit.read",
+        "audit.export",
         "vendor.read",
         "requirement.read",
         "purchase.read",
@@ -147,6 +150,7 @@ DEFAULT_APPROVAL_BANDS = [
 ]
 
 
+# ------------------------ Core (Seeds VPCM roles, permissions & role-permission mappings) || Used by: services/admin_service.py, rbac.py:sync_user_roles
 def ensure_rbac_seeded(db: Session) -> None:
     existing_roles = {r.name: r for r in db.scalars(select(Role)).all()}
     existing_perms = {p.code: p for p in db.scalars(select(Permission)).all()}
@@ -185,6 +189,7 @@ def ensure_rbac_seeded(db: Session) -> None:
     db.flush()
 
 
+# ------------------------ Core (Returns effective role names for a User) || Used by: core/permissions.py, services/admin_service.py, services/auth_service.py, services/quotation_service.py (+more)
 def get_user_role_names(db: Session, user: User) -> set[str]:
     names = {user.role} if user.role else set()
     linked = db.scalars(
@@ -196,6 +201,7 @@ def get_user_role_names(db: Session, user: User) -> set[str]:
     return names
 
 
+# ------------------------------------------ Core (Resolves union of RBAC permissions for a User) || Used by: core/permissions.py
 def get_user_permissions(db: Session, user: User) -> set[str]:
     role_names = get_user_role_names(db, user)
     perms: set[str] = set()
@@ -211,6 +217,7 @@ def get_user_permissions(db: Session, user: User) -> set[str]:
     return perms
 
 
+# ------------------------ Core (Syncs user_roles table entries with User.role) || Used by: services/admin_service.py, services/auth_service.py
 def sync_user_roles(db: Session, user: User, role_names: Iterable[str]) -> list[str]:
     ensure_rbac_seeded(db)
     cleaned = []
@@ -242,6 +249,7 @@ def sync_user_roles(db: Session, user: User, role_names: Iterable[str]) -> list[
     return cleaned
 
 
+# ------------------------ Core (Resolves (vendor_id, vendor_role) for vendor OWNER/STAFF) || Used by: services/auth_service.py, services/compliance_service.py, services/quotation_service.py, services/requirement_service.py (+more)
 def resolve_vendor_context(db: Session, user: User) -> tuple[int | None, str | None]:
     """Returns (vendor_id, member_role) using vendor_members first, falling back to users.vendor_id."""
     member = db.scalar(select(VendorMember).where(VendorMember.user_id == user.id))
@@ -254,6 +262,7 @@ def resolve_vendor_context(db: Session, user: User) -> tuple[int | None, str | N
     return None, None
 
 
+# ------------------------ Core (Computes approval tier from default/custom thresholds) || Used by: core/rbac.py (approval helper)
 def get_approval_requirement_for_amount(
     db: Session, amount: Decimal
 ) -> tuple[int, int, bool]:

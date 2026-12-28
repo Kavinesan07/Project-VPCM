@@ -4,6 +4,9 @@ import secrets
 from datetime import date, timedelta
 from typing import Any
 
+from sqlalchemy import func, select, true
+from sqlalchemy.orm import Session
+
 from app.core.encryption import decrypt_bank_account, encrypt_bank_account
 from app.core.exceptions import AppError
 from app.core.permissions import raise_sod_error
@@ -41,6 +44,7 @@ from app.schemas.vendor import (
     UnmaskedBankDetailsOut,
     VendorChangeDecisionRequest,
     VendorChangeRequestCreate,
+    VendorChangeRequestOut,
     VendorMemberInviteOut,
     VendorMemberInviteRequest,
     VendorMemberOut,
@@ -62,12 +66,11 @@ from app.services.vendor_service import (
     _require_assigned_verifier,
     _to_vendor_out,
 )
-from sqlalchemy import func, select, true
-from sqlalchemy.orm import Session
 
 logger = logging.getLogger("vpcm.compliance")
 
 
+# --------------------------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/recommend (vendors.py) [ACTION]
 def recommend_vendor_decision(
     db: Session,
     officer: User,
@@ -124,6 +127,7 @@ def recommend_vendor_decision(
     return _to_vendor_out(db, vendor)
 
 
+# ---------------------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/final-decision (vendors.py) [ACTION]
 def final_decide_vendor(
     db: Session,
     manager: User,
@@ -217,6 +221,7 @@ def final_decide_vendor(
     return _to_vendor_out(db, vendor)
 
 
+# ------------------------------------------------------------------------- Service helper | Used by: services/vendor_service.py
 def review_renewal_document(
     db: Session,
     officer: User,
@@ -289,6 +294,7 @@ def review_renewal_document(
     return doc
 
 
+# ----------------------------- Internal helper (_all_mandatory_docs_valid) | Used by: reinstate_vendor, review_renewal_document
 def _all_mandatory_docs_valid(db: Session, vendor_id: int, today: date | None = None) -> bool:
     check_date = today or utc_now().date()
     docs_by_type = {d.document_type: d for d in _current_documents(db, vendor_id)}
@@ -301,6 +307,7 @@ def _all_mandatory_docs_valid(db: Session, vendor_id: int, today: date | None = 
     return True
 
 
+# ----------------------------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/suspend (vendors.py) [ACTION]
 def suspend_vendor(
     db: Session,
     manager: User,
@@ -365,6 +372,7 @@ def suspend_vendor(
     return _to_vendor_out(db, vendor)
 
 
+# --------------------------------------------- Used by routes: POST /api/v1/vendors/{vendor_id}/reinstate (vendors.py) [ACTION]
 def reinstate_vendor(
     db: Session,
     manager: User,
@@ -416,6 +424,7 @@ def reinstate_vendor(
     return _to_vendor_out(db, vendor)
 
 
+# ----------------------------------------------------------- Used by routes: GET /api/v1/vendors/me/members (vendors.py) [READ]
 def list_vendor_members(db: Session, user: User) -> list[VendorMemberOut]:
     vendor = _get_own_vendor(db, user)
     rows = db.execute(
@@ -439,6 +448,7 @@ def list_vendor_members(db: Session, user: User) -> list[VendorMemberOut]:
     ]
 
 
+# -------------------------------------------------------- Used by routes: POST /api/v1/vendors/me/members (vendors.py) [CREATE]
 def invite_vendor_member(
     db: Session, owner: User, payload: VendorMemberInviteRequest
 ) -> VendorMemberInviteOut:
@@ -495,6 +505,7 @@ def invite_vendor_member(
     )
 
 
+# ------------------------------------------ Used by routes: DELETE /api/v1/vendors/me/members/{member_id} (vendors.py) [DELETE]
 def remove_vendor_member(db: Session, owner: User, member_id: int) -> None:
     vendor = _get_own_vendor(db, owner, require_owner=True)
     member = db.scalar(
@@ -543,9 +554,10 @@ def remove_vendor_member(db: Session, owner: User, member_id: int) -> None:
     db.commit()
 
 
+# ------------------------------------------------ Used by routes: POST /api/v1/vendors/me/change-requests (vendors.py) [CREATE]
 def create_change_request(
     db: Session, user: User, payload: VendorChangeRequestCreate
-) -> VendorChangeRequest:
+) -> VendorChangeRequestOut:
     vendor_id, member_role = resolve_vendor_context(db, user)
     if not vendor_id:
         raise AppError(status_code=404, code="NOT_FOUND", message="Vendor profile not found.")
@@ -630,16 +642,19 @@ def create_change_request(
     return _sanitize_change_request_for_out(req)
 
 
-def _sanitize_change_request_for_out(req: VendorChangeRequest) -> VendorChangeRequest:
+# ------------------------ Internal helper (_sanitize_change_request_for_out) | Used by: create_change_request, decide_change_request, list_change_requests
+def _sanitize_change_request_for_out(req: VendorChangeRequest) -> VendorChangeRequestOut:
+    out = VendorChangeRequestOut.model_validate(req)
     if req.change_type == ChangeRequestType.BANK.value:
         masked_payload = dict(req.payload)
         masked_payload.pop("bank_account_number", None)
         masked_payload.pop("bank_account_last4", None)
-        req.payload = masked_payload
-    return req
+        out = out.model_copy(update={"payload": masked_payload})
+    return out
 
 
-def list_change_requests(db: Session, user: User) -> list[VendorChangeRequest]:
+# ------------------------------------------------------ Used by routes: GET /api/v1/vendors/change-requests (vendors.py) [READ]
+def list_change_requests(db: Session, user: User) -> list[VendorChangeRequestOut]:
     stmt = select(VendorChangeRequest).order_by(VendorChangeRequest.id.desc())
     if user.role == UserRole.VENDOR.value:
         vendor = _get_own_vendor(db, user)
@@ -648,6 +663,7 @@ def list_change_requests(db: Session, user: User) -> list[VendorChangeRequest]:
     return [_sanitize_change_request_for_out(r) for r in rows]
 
 
+# ------------------------------ Internal helper (_apply_change_request) | Used by: decide_change_request, verify_change_request
 def _apply_change_request(db: Session, req: VendorChangeRequest, actor_id: int) -> None:
     vendor = db.get(Vendor, req.vendor_id)
     assert vendor is not None
@@ -687,12 +703,13 @@ def _apply_change_request(db: Session, req: VendorChangeRequest, actor_id: int) 
     )
 
 
+# ------------------------------- Used by routes: POST /api/v1/vendors/change-requests/{request_id}/verify (vendors.py) [ACTION]
 def verify_change_request(
     db: Session,
     officer: User,
     request_id: int,
     payload: VendorChangeDecisionRequest,
-) -> VendorChangeRequest:
+) -> VendorChangeRequestOut:
     req = db.get(VendorChangeRequest, request_id)
     if req is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="Change request not found.")
@@ -732,12 +749,13 @@ def verify_change_request(
     return _sanitize_change_request_for_out(req)
 
 
+# ------------------------------- Used by routes: POST /api/v1/vendors/change-requests/{request_id}/decide (vendors.py) [ACTION]
 def decide_change_request(
     db: Session,
     manager: User,
     request_id: int,
     payload: VendorChangeDecisionRequest,
-) -> VendorChangeRequest:
+) -> VendorChangeRequestOut:
     req = db.get(VendorChangeRequest, request_id)
     if req is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="Change request not found.")
@@ -778,6 +796,7 @@ def decide_change_request(
     return _sanitize_change_request_for_out(req)
 
 
+# --------------------------------------------- Used by routes: GET /api/v1/vendors/{vendor_id}/bank-details (vendors.py) [READ]
 def get_unmasked_bank_details(
     db: Session, viewer: User, vendor_id: int, reason: str
 ) -> UnmaskedBankDetailsOut:
@@ -811,6 +830,7 @@ def get_unmasked_bank_details(
     )
 
 
+# ----------------------------------------- Used by routes: GET /api/v1/vendors/{vendor_id}/versions/compare (vendors.py) [READ]
 def compare_vendor_versions(
     db: Session, vendor_id: int, from_version: int, to_version: int
 ) -> VersionCompareOut:
@@ -846,6 +866,7 @@ def compare_vendor_versions(
     )
 
 
+# ------------------------------------------------- Used by routes: POST /api/v1/admin/jobs/compliance-check (admin.py) [ACTION]
 def run_compliance_check(db: Session, *, today: date | None = None) -> dict[str, int]:
     now = utc_now()
     check_date = today or now.date()

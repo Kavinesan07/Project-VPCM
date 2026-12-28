@@ -45,7 +45,7 @@ export const rolePages = {
     { label: "Vendor Directory", path: "/vendors", icon: "people" },
     { label: "Approvals", path: "/approvals", icon: "check2-square" },
     { label: "Purchase Orders", path: "/purchase-orders", icon: "receipt" },
-    { label: "Audit Logs", path: "/admin", icon: "journal-text" },
+    { label: "Audit Logs", path: "/audit-logs", icon: "journal-text" },
   ],
   ADMIN: [
     { label: "Dashboard", path: "/dashboard", icon: "speedometer2" },

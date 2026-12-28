@@ -1,5 +1,5 @@
 export const API_BASE =
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1";
+  import.meta.env.VITE_API_URL || "/api/v1";
 
 export class ApiError extends Error {
   constructor(status, code, message, details = []) {
@@ -17,8 +17,43 @@ export class ApiError extends Error {
   }
 }
 
+const TOKEN_STORAGE_KEY = "vpcm_access_token";
+
+function readStoredToken() {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let memoryAccessToken = readStoredToken();
+
+export function setAccessToken(token) {
+  memoryAccessToken = token || null;
+  if (typeof window !== "undefined") {
+    try {
+      if (memoryAccessToken) {
+        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, memoryAccessToken);
+      } else {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota / disabled storage errors
+    }
+  }
+}
+
+export function getAccessToken() {
+  if (!memoryAccessToken) {
+    memoryAccessToken = readStoredToken();
+  }
+  return memoryAccessToken;
+}
+
 export async function apiRequest(path, options = {}) {
-  const token = sessionStorage.getItem("access_token");
+  const token = getAccessToken();
   const headers = {
     ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -39,8 +74,7 @@ export async function apiRequest(path, options = {}) {
 
   if (!response.ok) {
     if (response.status === 401 && token && !options.skipAuthRedirect) {
-      sessionStorage.removeItem("access_token");
-      sessionStorage.removeItem("user");
+      setAccessToken(null);
       window.dispatchEvent(new CustomEvent("vpcm:unauthorized"));
     }
 
@@ -57,7 +91,7 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function downloadAuthorizedFile(path, filename = "document") {
-  const token = sessionStorage.getItem("access_token");
+  const token = getAccessToken();
   const response = await fetch(`${API_BASE}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
@@ -70,8 +104,7 @@ export async function downloadAuthorizedFile(path, filename = "document") {
       data = null;
     }
     if (response.status === 401 && token) {
-      sessionStorage.removeItem("access_token");
-      sessionStorage.removeItem("user");
+      setAccessToken(null);
       window.dispatchEvent(new CustomEvent("vpcm:unauthorized"));
     }
     const err = data?.error;
@@ -100,6 +133,33 @@ export function downloadDocumentFile(docId, filename = "document") {
 
 export function downloadQuotationFile(quotationId, filename = "supporting-file") {
   return downloadAuthorizedFile(`/quotations/${quotationId}/file/download`, filename);
+}
+
+export function downloadReceiptEvidence(poId, receiptId, filename = "receipt-evidence") {
+  return downloadAuthorizedFile(
+    `/purchase-orders/${poId}/receipts/${receiptId}/evidence`,
+    filename
+  );
+}
+
+export function downloadAuditExportCsv(queryString = "") {
+  const suffix = queryString ? `?${queryString}` : "";
+  return downloadAuthorizedFile(`/audit-logs/export${suffix}`, "audit-logs.csv");
+}
+
+export function toErrorState(err, fallback = "Something went wrong.") {
+  if (err instanceof ApiError) {
+    return {
+      code: err.code || "REQUEST_FAILED",
+      status: err.status,
+      message: err.message || fallback,
+      details: Array.isArray(err.details) ? err.details : [],
+    };
+  }
+  if (err && typeof err === "object" && "message" in err && err.message) {
+    return { code: err.code || "ERROR", message: String(err.message), details: err.details || [] };
+  }
+  return { code: "CLIENT_ERROR", message: String(err || fallback), details: [] };
 }
 
 export function validateAllowedUploadFile(file) {

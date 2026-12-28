@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -79,7 +79,7 @@ def _setup_published_requirement(
     v1, v1_token = _create_vendor_with_user(db, "100001", VendorStatus.APPROVED)
     v2, v2_token = _create_vendor_with_user(db, "100002", VendorStatus.APPROVED)
 
-    deadline = datetime.now(timezone.utc) + timedelta(hours=48)
+    deadline = datetime.now(UTC) + timedelta(hours=48)
     req_res = client.post(
         "/api/v1/requirements",
         headers=_headers(proc_token),
@@ -115,7 +115,7 @@ def _setup_published_requirement(
 def test_criteria_weights_must_sum_to_100(client: TestClient, db: Session) -> None:
     _, proc_token = _create_user(db, "proc1@vpcm.com", UserRole.PROCUREMENT_OFFICER)
     cat = _create_category(db, "Hardware", is_active=True)
-    deadline = datetime.now(timezone.utc) + timedelta(hours=48)
+    deadline = datetime.now(UTC) + timedelta(hours=48)
 
     for bad_weights in ([50, 49], [60, 41]):
         payload = _full_req_payload(cat.id, deadline)
@@ -135,7 +135,7 @@ def test_criteria_weights_must_sum_to_100(client: TestClient, db: Session) -> No
 def test_zero_or_two_price_criteria_returns_422(client: TestClient, db: Session) -> None:
     _, proc_token = _create_user(db, "proc2@vpcm.com", UserRole.PROCUREMENT_OFFICER)
     cat = _create_category(db, "Software", is_active=True)
-    deadline = datetime.now(timezone.utc) + timedelta(hours=48)
+    deadline = datetime.now(UTC) + timedelta(hours=48)
 
     no_price = _full_req_payload(cat.id, deadline)
     no_price["criteria"] = [
@@ -168,7 +168,7 @@ def test_estimated_total_calculated_by_server_and_client_value_rejected(
 ) -> None:
     _, proc_token = _create_user(db, "proc4@vpcm.com", UserRole.PROCUREMENT_OFFICER)
     cat = _create_category(db, "Furniture", is_active=True)
-    deadline = datetime.now(timezone.utc) + timedelta(hours=48)
+    deadline = datetime.now(UTC) + timedelta(hours=48)
 
     bad = _full_req_payload(cat.id, deadline)
     bad["estimated_total"] = "1.00"
@@ -186,7 +186,7 @@ def test_publish_deadline_less_than_24_hours_returns_422(client: TestClient, db:
     v1, _ = _create_vendor_with_user(db, "200001", VendorStatus.APPROVED)
     v2, _ = _create_vendor_with_user(db, "200002", VendorStatus.APPROVED)
 
-    too_soon = datetime.now(timezone.utc) + timedelta(hours=12)
+    too_soon = datetime.now(UTC) + timedelta(hours=12)
     req = client.post(
         "/api/v1/requirements",
         headers=_headers(proc_token),
@@ -320,36 +320,26 @@ def test_quotation_submit_sealed_rule_and_vendor_isolation(
     assert len(body["submissions"]) == 2
     assert any(s["submitted"] is True for s in body["submissions"])
 
-    # Close before deadline -> 409
-    assert (
-        client.post(
-            f"/api/v1/requirements/{req_id}/close-quotations",
-            headers=_headers(proc_token),
-        ).status_code
-        == 409
-    )
-
-    # Advance server clock past deadline
+    # Late submission after deadline is still blocked -> 409 DEADLINE_PASSED
     after_deadline = deadline + timedelta(minutes=5)
-    monkeypatch.setattr(quotation_service, "now_utc", lambda: after_deadline)
-    monkeypatch.setattr(requirement_service, "now_utc", lambda: after_deadline)
+    with monkeypatch.context() as mp:
+        mp.setattr(quotation_service, "now_utc", lambda: after_deadline)
+        mp.setattr(requirement_service, "now_utc", lambda: after_deadline)
+        late_q = client.post(
+            f"/api/v1/invitations/{inv2_id}/quotation",
+            headers=_headers(v2_token),
+            json={
+                "unit_price": "900.00",
+                "quantity": 50,
+                "lead_time_days": 12,
+                "valid_until": (deadline.date() + timedelta(days=35)).isoformat(),
+                "technical_response": "Late submission that must be blocked by the deadline.",
+            },
+        )
+        assert late_q.status_code == 409
+        assert late_q.json()["error"]["code"] == "DEADLINE_PASSED"
 
-    # Vendor 2 submitting after deadline -> 409 DEADLINE_PASSED
-    late_q = client.post(
-        f"/api/v1/invitations/{inv2_id}/quotation",
-        headers=_headers(v2_token),
-        json={
-            "unit_price": "900.00",
-            "quantity": 50,
-            "lead_time_days": 12,
-            "valid_until": (deadline.date() + timedelta(days=35)).isoformat(),
-            "technical_response": "Late submission that must be blocked by the deadline.",
-        },
-    )
-    assert late_q.status_code == 409
-    assert late_q.json()["error"]["code"] == "DEADLINE_PASSED"
-
-    # Now Officer closes quotations and sees full quotation
+    # Officer can close quotations at any time (even before deadline) once >=1 quote is submitted
     closed = client.post(
         f"/api/v1/requirements/{req_id}/close-quotations", headers=_headers(proc_token)
     )

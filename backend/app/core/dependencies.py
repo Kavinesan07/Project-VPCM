@@ -1,14 +1,16 @@
-from app.core.exceptions import AppError
-from app.core.security import decode_access_token
-from app.database import get_db
-from app.dbmodel.models import User
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import AppError
+from app.core.security import decode_access_token
+from app.database import get_db
+from app.dbmodel.models import User
+
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+# ------------------------ Core (FastAPI auth dependency decoding Bearer JWT to active User) || Used by: core/permissions.py, routes/admin.py, routes/auth.py, routes/notifications.py (+more)
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),

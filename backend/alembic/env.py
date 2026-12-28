@@ -2,13 +2,9 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
-
 from app.database import engine
+from app.dbmodel import models  # noqa: F401
 from app.dbmodel.base import Base
-
-# Import models to register all tables with Base.metadata
-from app.dbmodel import models
 
 config = context.config
 
@@ -18,7 +14,7 @@ if config.config_file_name is not None:
 # Connect SQLAlchemy models metadata to Alembic
 target_metadata = Base.metadata
 
-# Get database URL from existing SQLAlchemy engine
+# Get database URL from app engine
 config.set_main_option(
     "sqlalchemy.url",
     str(engine.url).replace("%", "%%")

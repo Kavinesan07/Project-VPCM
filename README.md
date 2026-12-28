@@ -5,7 +5,7 @@ Full-stack Phase 1 procurement compliance portal covering **Vendor Onboarding & 
 ## Tech Stack
 
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, MSSQL (`pyodbc` + ODBC Driver 18 for SQL Server), JWT (`pwdlib`), optional Cloudinary storage (`backend/requirements.txt`)
-- **Frontend:** React 19, React Router, Vite 8, Bootstrap 5, Bootstrap Icons, Vitest + React Testing Library
+- **Frontend:** React 19, React Router, Vite 8, Bootstrap 5, Bootstrap Icons
 - **Verified Runtimes (local):** Python 3.14.8, Node.js v22.14.0
 
 
@@ -43,7 +43,6 @@ Project-VPCM/
 ├── frontend/
 │   ├── public/favicon.svg    # Owl brand favicon
 │   ├── src/
-│   │   ├── __tests__/        # Vitest + React Testing Library tests
 │   │   ├── components/       # BrandLogo, Footer, Sidebar, ProtectedRoute, StatusBadge
 │   │   ├── context/          # AuthContext / useAuth
 │   │   ├── data/             # Role navigation config
@@ -116,21 +115,31 @@ All seeded accounts share the demo password **`Password123!`**:
 ## Verification Commands
 
 ```powershell
-# Backend tests (runs against TEST_DATABASE_URL / VPCM_TEST)
+# Backend tests & HTML coverage report (runs against TEST_DATABASE_URL / VPCM_TEST, writes backend/htmlcov/index.html)
 cd backend
 .\venv\Scripts\pytest.exe -v
 
-# Frontend lint, unit/component tests, and production build
+# Frontend lint and production build
 cd frontend
 npm run lint
-npm test
 npm run build
 ```
 
 > **Note:** Running `pytest` resets and tests against `TEST_DATABASE_URL` (`VPCM_TEST`). Re-run `python -m app.seed --target test` afterward if you also want seeded sample records present in `VPCM_TEST`.
 
-## Documentation
+## Documentation & Phase 2 Operations
 
 - [State Diagrams & Workflow Rules](docs/state-diagrams.md)
-- [Role Permission Matrix](docs/permission-matrix.md)
-- [Validation, Scoring & Number Formatting](docs/validation-and-scoring.md)
+- [Role, Permission & Separation-of-Duty Matrix](docs/permission-matrix.md)
+- [Validation, Scoring & Compliance Rules](docs/validation-and-scoring.md)
+- [API Versioning Policy](docs/api-versioning.md) & [OpenAPI v1 Snapshot](docs/openapi-v1.json)
+- [Security Checklist](docs/security-checklist.md) & [Encryption Key Rotation Guide](docs/encryption-key-rotation.md)
+- [Changelog](CHANGELOG.md)
+
+### Daily Compliance Job
+
+```powershell
+# Run daily expiry & 24h quotation deadline check manually
+cd backend
+.\venv\Scripts\python.exe -m app.jobs.compliance_check
+```

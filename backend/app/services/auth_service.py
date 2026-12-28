@@ -4,6 +4,9 @@ import secrets
 from datetime import timedelta
 from uuid import uuid4
 
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.passwords import validate_strong_password
@@ -28,16 +31,16 @@ from app.schemas.auth import (
     VendorRegisterRequest,
 )
 from app.services.audit_helper import write_audit
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
 
 logger = logging.getLogger("vpcm.auth")
 
 
+# ------------------------ Internal helper | Used by: _issue_refresh_token, accept_vendor_invite, logout_refresh_token
 def _hash_opaque_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+# ------------------------ Used by routes: POST /api/v1/auth/verify-email (auth.py) [ACTION]; POST /api/v1/auth/accept-invite (auth.py) [CREATE] 
 def build_user_out(db: Session, user: User) -> UserOut:
     role_names = sorted(get_user_role_names(db, user))
     vendor_id, member_role = resolve_vendor_context(db, user)
@@ -55,7 +58,7 @@ def build_user_out(db: Session, user: User) -> UserOut:
         approval_limit=user.approval_limit,
     )
 
-
+# ----------------------------------------------------------------------------------------------------- for new register
 def register_vendor(
     db: Session,
     payload: VendorRegisterRequest,
@@ -136,7 +139,7 @@ def register_vendor(
     db.refresh(vendor)
     return user, vendor, verification_token
 
-
+# -------------------------------------------------------------------------------------------------- for login 
 def verify_email_token(db: Session, token: str) -> User:
     token_hash = _hash_opaque_token(token)
     row = db.scalar(
@@ -169,6 +172,7 @@ def verify_email_token(db: Session, token: str) -> User:
     return user
 
 
+# ----------------------------------------------------------- Used by routes: POST /api/v1/auth/accept-invite (auth.py) [CREATE]
 def accept_vendor_invite(db: Session, payload: AcceptInviteRequest) -> tuple[str, str, User]:
     token_hash = _hash_opaque_token(payload.token)
     invite = db.scalar(
@@ -229,6 +233,7 @@ def accept_vendor_invite(db: Session, payload: AcceptInviteRequest) -> tuple[str
     return access_token, raw_refresh, user
 
 
+# ------------------------------------------- Internal helper (_issue_refresh_token) | Used by: accept_vendor_invite, login_user
 def _issue_refresh_token(db: Session, user_id: int, *, family_id: str) -> str:
     raw_refresh = secrets.token_urlsafe(48)
     row = RefreshToken(
@@ -242,6 +247,7 @@ def _issue_refresh_token(db: Session, user_id: int, *, family_id: str) -> str:
     return raw_refresh
 
 
+# ------------------------------------------------------------------- Used by routes: POST /api/v1/auth/login (auth.py) [ACTION]
 def login_user(db: Session, payload: LoginRequest) -> tuple[str, str, User]:
     user = db.scalar(select(User).where(func.lower(User.email) == payload.email))
     now = utc_now()
@@ -306,6 +312,7 @@ def login_user(db: Session, payload: LoginRequest) -> tuple[str, str, User]:
     return access_token, raw_refresh, user
 
 
+# ----------------------------------------------------------------- Used by routes: POST /api/v1/auth/refresh (auth.py) [ACTION]
 def rotate_refresh_token(db: Session, raw_refresh: str | None) -> tuple[str, str, User]:
     if not raw_refresh:
         raise AppError(status_code=401, code="UNAUTHORIZED", message="Refresh token missing.")
@@ -367,6 +374,7 @@ def rotate_refresh_token(db: Session, raw_refresh: str | None) -> tuple[str, str
     return access_token, new_raw, user
 
 
+# ------------------------------------------------------------------ Used by routes: POST /api/v1/auth/logout (auth.py) [ACTION]
 def logout_refresh_token(db: Session, raw_refresh: str | None) -> None:
     if not raw_refresh:
         return
@@ -383,6 +391,7 @@ def logout_refresh_token(db: Session, raw_refresh: str | None) -> None:
     db.commit()
 
 
+# --------------------------------------------------------- Used by routes: POST /api/v1/auth/change-password (auth.py) [ACTION]
 def change_user_password(
     db: Session, user: User, payload: ChangePasswordRequest
 ) -> None:

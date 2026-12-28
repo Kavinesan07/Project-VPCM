@@ -48,6 +48,7 @@ REQUIREMENT_TRANSITIONS: dict[tuple[str, str], str] = {
 }
 
 
+# --------------------------- Internal helper (_require_active_category) | Used by: create_requirement, update_requirement_draft
 def _require_active_category(db: Session, category_id: int) -> Category:
     category = db.get(Category, category_id)
     if category is None or not category.is_active:
@@ -60,6 +61,7 @@ def _require_active_category(db: Session, category_id: int) -> Category:
     return category
 
 
+# ------------------------ Internal helper (_require_owner) | Used by: _require_editable_draft, cancel_requirement, invite_vendor
 def _require_owner(req: Requirement, user: User) -> None:
     if req.created_by != user.id:
         raise AppError(
@@ -69,6 +71,7 @@ def _require_owner(req: Requirement, user: User) -> None:
         )
 
 
+# ------------------------ Internal helper (_compute_estimated_total) | Used by: create_requirement, publish_requirement, update_requirement_draft
 def _compute_estimated_total(
     quantity: int | None, estimated_unit_price: Decimal | None
 ) -> Decimal | None:
@@ -77,6 +80,7 @@ def _compute_estimated_total(
     return round_money(Decimal(quantity) * estimated_unit_price)
 
 
+# ------------------------ Internal helper (_requirement_items) | Used by: _build_detail_out, _build_requirement_snapshot, add_requirement_item
 def _requirement_items(db: Session, requirement_id: int) -> list[RequirementItem]:
     return list(
         db.scalars(
@@ -87,6 +91,7 @@ def _requirement_items(db: Session, requirement_id: int) -> list[RequirementItem
     )
 
 
+# ------------------------ Internal helper (_sync_requirement_summary_from_items) | Used by: _replace_requirement_items, add_requirement_item, delete_requirement_item
 def _sync_requirement_summary_from_items(
     req: Requirement, items: list[RequirementItem]
 ) -> None:
@@ -103,6 +108,7 @@ def _sync_requirement_summary_from_items(
         req.estimated_unit_price = round_money(total_est / Decimal(total_qty))
 
 
+# ------------------------- Internal helper (_replace_requirement_items) | Used by: create_requirement, update_requirement_draft
 def _replace_requirement_items(
     db: Session, req: Requirement, items_in: list[RequirementItemInput]
 ) -> list[RequirementItem]:
@@ -127,6 +133,7 @@ def _replace_requirement_items(
     return created
 
 
+# ------------------------ Internal helper (_build_requirement_snapshot) | Used by: _record_requirement_version, add_requirement_item, delete_requirement_item
 def _build_requirement_snapshot(db: Session, req: Requirement) -> dict[str, Any]:
     criteria = list(
         db.scalars(
@@ -179,6 +186,7 @@ def _build_requirement_snapshot(db: Session, req: Requirement) -> dict[str, Any]
     }
 
 
+# ------------------------ Internal helper (_record_requirement_version) | Used by: add_requirement_item, create_requirement, delete_requirement_item
 def _record_requirement_version(
     db: Session, req: Requirement, changed_by: int, *, change_reason: str | None = None
 ) -> None:
@@ -193,6 +201,7 @@ def _record_requirement_version(
     )
 
 
+# ---------------------------------------------------------------------- Service helper | Used by: services/quotation_service.py
 def _build_detail_out(
     db: Session, req: Requirement, viewer: User
 ) -> RequirementDetailOut:
@@ -263,6 +272,7 @@ def _build_detail_out(
 # ---------------------------------------------------------------------------  Categories
 
 
+# -------------------------------------------------------------- Used by routes: GET /api/v1/categories (requirements.py) [READ]
 def list_categories(db: Session, *, include_inactive: bool = False) -> list[Category]:
     stmt = select(Category)
     if not include_inactive:
@@ -270,6 +280,7 @@ def list_categories(db: Session, *, include_inactive: bool = False) -> list[Cate
     return list(db.scalars(stmt.order_by(Category.name.asc())).all())
 
 
+# ----------------------------------------------------------- Used by routes: POST /api/v1/categories (requirements.py) [CREATE]
 def create_category(db: Session, admin: User, payload: CategoryCreateRequest) -> Category:
     existing = db.scalar(
         select(Category).where(func.lower(Category.name) == payload.name.lower())
@@ -302,6 +313,7 @@ def create_category(db: Session, admin: User, payload: CategoryCreateRequest) ->
 # ---------------------------------------------------------------------------Requirements
 
 
+# --------------------------------------------------------- Used by routes: POST /api/v1/requirements (requirements.py) [CREATE]
 def create_requirement(
     db: Session, officer: User, payload: RequirementCreateRequest
 ) -> RequirementDetailOut:
@@ -357,6 +369,7 @@ def create_requirement(
     return _build_detail_out(db, req, officer)
 
 
+# ------------------------------------------------------------ Used by routes: GET /api/v1/requirements (requirements.py) [READ]
 def list_requirements(
     db: Session,
     viewer: User,
@@ -429,6 +442,7 @@ def list_requirements(
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
+# ------------------------------------------- Used by routes: GET /api/v1/requirements/{requirement_id} (requirements.py) [READ]
 def get_requirement_detail(
     db: Session, viewer: User, requirement_id: int
 ) -> RequirementDetailOut:
@@ -460,6 +474,7 @@ def get_requirement_detail(
     return _build_detail_out(db, req, viewer)
 
 
+# --------------------------------------- Used by routes: PATCH /api/v1/requirements/{requirement_id} (requirements.py) [UPDATE]
 def update_requirement_draft(
     db: Session, officer: User, requirement_id: int, payload: RequirementPatchRequest
 ) -> RequirementDetailOut:
@@ -540,6 +555,7 @@ def update_requirement_draft(
     return _build_detail_out(db, req, officer)
 
 
+# ------------------------------------- Used by routes: GET /api/v1/requirements/{requirement_id}/items (requirements.py) [READ]
 def list_requirement_items(
     db: Session, viewer: User, requirement_id: int
 ) -> list[RequirementItemOut]:
@@ -547,6 +563,7 @@ def list_requirement_items(
     return detail.items
 
 
+# ------------------------ Internal helper (_require_editable_draft) | Used by: add_requirement_item, delete_requirement_item, update_requirement_item
 def _require_editable_draft(db: Session, officer: User, requirement_id: int) -> Requirement:
     req = db.get(Requirement, requirement_id)
     if req is None:
@@ -561,6 +578,7 @@ def _require_editable_draft(db: Session, officer: User, requirement_id: int) -> 
     return req
 
 
+# ---------------------------------- Used by routes: POST /api/v1/requirements/{requirement_id}/items (requirements.py) [CREATE]
 def add_requirement_item(
     db: Session, officer: User, requirement_id: int, payload: RequirementItemInput
 ) -> RequirementItemOut:
@@ -609,6 +627,7 @@ def add_requirement_item(
     return RequirementItemOut.model_validate(row)
 
 
+# ------------------------ Used by routes: PATCH /api/v1/requirements/{requirement_id}/items/{item_id} (requirements.py) [UPDATE]
 def update_requirement_item(
     db: Session,
     officer: User,
@@ -662,6 +681,7 @@ def update_requirement_item(
     return RequirementItemOut.model_validate(row)
 
 
+# ------------------------ Used by routes: DELETE /api/v1/requirements/{requirement_id}/items/{item_id} (requirements.py) [DELETE]
 def delete_requirement_item(
     db: Session, officer: User, requirement_id: int, item_id: int
 ) -> None:
@@ -704,6 +724,7 @@ def delete_requirement_item(
     db.commit()
 
 
+# ---------------------------------- Used by routes: GET /api/v1/requirements/{requirement_id}/versions (requirements.py) [READ]
 def list_requirement_versions(
     db: Session, viewer: User, requirement_id: int
 ) -> list[RequirementVersion]:
@@ -717,6 +738,7 @@ def list_requirement_versions(
     )
 
 
+# -------------------------- Used by routes: GET /api/v1/requirements/{requirement_id}/versions/compare (requirements.py) [READ]
 def compare_requirement_versions(
     db: Session, viewer: User, requirement_id: int, from_version: int, to_version: int
 ) -> VersionCompareOut:
@@ -755,6 +777,7 @@ def compare_requirement_versions(
     )
 
 
+# -------------------------------- Used by routes: POST /api/v1/requirements/{requirement_id}/publish (requirements.py) [ACTION]
 def publish_requirement(
     db: Session, officer: User, requirement_id: int
 ) -> RequirementDetailOut:
@@ -888,6 +911,7 @@ def publish_requirement(
     return _build_detail_out(db, req, officer)
 
 
+# --------------------------------- Used by routes: POST /api/v1/requirements/{requirement_id}/cancel (requirements.py) [ACTION]
 def cancel_requirement(
     db: Session, officer: User, requirement_id: int, payload: RequirementCancelRequest
 ) -> RequirementDetailOut:
@@ -924,6 +948,7 @@ def cancel_requirement(
 
 # --------------------------------------------------------------------------- Invitations
 
+# ---------------------------- Used by routes: POST /api/v1/requirements/{requirement_id}/invitations (requirements.py) [CREATE]
 def invite_vendor(
     db: Session, officer: User, requirement_id: int, vendor_id: int
 ) -> InvitationOut:
@@ -1009,6 +1034,7 @@ def invite_vendor(
     )
 
 
+# ------------------------ Used by routes: DELETE /api/v1/requirements/{requirement_id}/invitations/{invitation_id} (requirements.py) [DELETE]
 def remove_invitation(
     db: Session, officer: User, requirement_id: int, invitation_id: int
 ) -> None:

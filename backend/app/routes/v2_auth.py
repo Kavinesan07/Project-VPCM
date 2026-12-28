@@ -1,13 +1,15 @@
+from fastapi import APIRouter, Depends, Request, status
+from sqlalchemy.orm import Session
+
 from app.core.rate_limit import limiter
 from app.database import get_db
 from app.schemas.auth import VendorRegisterRequest, VendorRegisterResponse
 from app.services import auth_service
-from fastapi import APIRouter, Depends, Request, status
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["v2"])
 
 
+# ------------------------ [CREATE] Route: POST /api/v2/auth/register-vendor | Service: auth_service.register_vendor | Schemas: VendorRegisterRequest, VendorRegisterResponse
 @router.post(
     "/auth/register-vendor",
     response_model=VendorRegisterResponse,

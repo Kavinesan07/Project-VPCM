@@ -9,6 +9,7 @@ from app.schemas.auth import UserOut
 from app.schemas.common import ORMResponseModel, StrictRequestModel, strip_and_check_len
 
 
+# ------------------------------------------------------------------------------------ Routes: POST /api/v1/admin/users [CREATE]
 class AdminUserCreateRequest(StrictRequestModel):
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=72)
@@ -53,7 +54,7 @@ class AdminUserCreateRequest(StrictRequestModel):
         return v
 
     @model_validator(mode="after")
-    def check_approver_limit(self) -> "AdminUserCreateRequest":
+    def check_approver_limit(self) -> AdminUserCreateRequest:
         all_roles = set(self.roles or [self.role])
         if (
             UserRole.APPROVER in all_roles or UserRole.SENIOR_FINANCE_APPROVER in all_roles
@@ -62,6 +63,7 @@ class AdminUserCreateRequest(StrictRequestModel):
         return self
 
 
+# ------------------------------------------------------------------------- Routes: PATCH /api/v1/admin/users/{user_id} [UPDATE]
 class AdminUserPatchRequest(StrictRequestModel):
     full_name: str | None = None
     role: UserRole | None = None
@@ -83,12 +85,13 @@ class AdminUserPatchRequest(StrictRequestModel):
         return v
 
     @model_validator(mode="after")
-    def require_one_field(self) -> "AdminUserPatchRequest":
+    def require_one_field(self) -> AdminUserPatchRequest:
         if not self.model_fields_set:
             raise ValueError("At least one field must be provided.")
         return self
 
 
+# --------------------------------------------------------------------------------------- Routes: GET /api/v1/admin/users [READ]
 class PaginatedUsersOut(BaseModel):
     items: list[UserOut]
     total: int
@@ -96,6 +99,7 @@ class PaginatedUsersOut(BaseModel):
     page_size: int
 
 
+# ---------------------------------------------------------------------- Routes: PATCH /api/v1/categories/{category_id} [UPDATE]
 class CategoryPatchRequest(StrictRequestModel):
     is_active: bool | None = None
     over_delivery_tolerance_pct: Decimal | None = None
@@ -108,16 +112,19 @@ class CategoryPatchRequest(StrictRequestModel):
         return v
 
 
+# ----------------------------------------- Routes (via ApprovalPolicyUpdateRequest): PUT /api/v1/admin/approval-policy [UPDATE]
 class ApprovalBandSchema(StrictRequestModel):
     max_amount: Decimal | None = None
     required_approvals: int = Field(..., ge=1, le=5)
     requires_senior_finance: bool = False
 
 
+# --------------------------------------------------------------------------- Routes: PUT /api/v1/admin/approval-policy [UPDATE]
 class ApprovalPolicyUpdateRequest(StrictRequestModel):
     bands: list[ApprovalBandSchema] = Field(..., min_length=1, max_length=10)
 
 
+# --------------------------------- Routes: GET /api/v1/admin/approval-policy [READ]; PUT /api/v1/admin/approval-policy [UPDATE]
 class ApprovalPolicyOut(ORMResponseModel):
     id: int
     version: int
@@ -126,6 +133,7 @@ class ApprovalPolicyOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------------------ Routes (via PaginatedAuditLogsOut): GET /api/v1/audit-logs [READ]
 class AuditLogOut(ORMResponseModel):
     id: int
     actor_id: int | None = None
@@ -140,6 +148,7 @@ class AuditLogOut(ORMResponseModel):
     created_at: datetime
 
 
+# ---------------------------------------------------------------------------------------- Routes: GET /api/v1/audit-logs [READ]
 class PaginatedAuditLogsOut(BaseModel):
     items: list[AuditLogOut]
     total: int
@@ -147,6 +156,7 @@ class PaginatedAuditLogsOut(BaseModel):
     page_size: int
 
 
+# ----------------------------------------------------------------------------------------- Routes: GET /api/v1/dashboard [READ]
 class DashboardOut(BaseModel):
     role: str
     counts: dict[str, int | str]

@@ -1,12 +1,14 @@
 from collections.abc import Iterable
 
-from app.core.exceptions import AppError
-from app.dbmodel.base import utc_now
-from app.dbmodel.models import Notification, Role, User, UserRoleLink, VendorMember
 from sqlalchemy import func, select, true, update
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import AppError
+from app.dbmodel.base import utc_now
+from app.dbmodel.models import Notification, Role, User, UserRoleLink, VendorMember
 
+
+# ------------------------------------------------------------------------ Internal helper (notify_user) | Used by: notify_users
 def notify_user(
     db: Session,
     *,
@@ -30,6 +32,7 @@ def notify_user(
     return note
 
 
+# ------------------------ Service helper | Used by: services/compliance_service.py, services/requirement_service.py, services/vendor_service.py
 def notify_users(
     db: Session,
     *,
@@ -55,6 +58,7 @@ def notify_users(
             )
 
 
+# ----------------------------------------- Service helper | Used by: services/compliance_service.py, services/vendor_service.py
 def get_active_user_ids_for_role(db: Session, role_name: str) -> list[int]:
     primary_ids = set(
         db.scalars(
@@ -72,6 +76,7 @@ def get_active_user_ids_for_role(db: Session, role_name: str) -> list[int]:
     return sorted(primary_ids | linked_ids)
 
 
+# ------------------------ Service helper | Used by: services/compliance_service.py, services/requirement_service.py, services/vendor_service.py
 def get_vendor_user_ids(db: Session, vendor_id: int, *, owners_only: bool = False) -> list[int]:
     stmt = (
         select(VendorMember.user_id)
@@ -94,6 +99,7 @@ def get_vendor_user_ids(db: Session, vendor_id: int, *, owners_only: bool = Fals
     return sorted(ids)
 
 
+# ---------------------------------------------------------- Used by routes: GET /api/v1/notifications (notifications.py) [READ]
 def list_notifications(
     db: Session, user_id: int, *, unread_only: bool = False, limit: int = 50
 ) -> list[Notification]:
@@ -104,6 +110,7 @@ def list_notifications(
     return list(db.scalars(stmt).all())
 
 
+# --------------------------------------------- Used by routes: GET /api/v1/notifications/unread-count (notifications.py) [READ]
 def get_unread_count(db: Session, user_id: int) -> int:
     return (
         db.scalar(
@@ -115,6 +122,7 @@ def get_unread_count(db: Session, user_id: int) -> int:
     )
 
 
+# -------------------------------- Used by routes: POST /api/v1/notifications/{notification_id}/read (notifications.py) [ACTION]
 def mark_notification_read(db: Session, user_id: int, notification_id: int) -> Notification:
     note = db.get(Notification, notification_id)
     if note is None or note.user_id != user_id:
@@ -127,6 +135,7 @@ def mark_notification_read(db: Session, user_id: int, notification_id: int) -> N
     return note
 
 
+# ---------------------------------------------- Used by routes: POST /api/v1/notifications/read-all (notifications.py) [ACTION]
 def mark_all_notifications_read(db: Session, user_id: int) -> int:
     now = utc_now()
     result = db.execute(

@@ -7,7 +7,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.core.encryption import encrypt_bank_account
 from app.core.jurisdiction import mask_bank_account
+from app.core.rbac import ensure_rbac_seeded, sync_user_roles
 from app.core.security import hash_password
 from app.dbmodel.base import Base
 from app.dbmodel.enums import (
@@ -15,9 +17,17 @@ from app.dbmodel.enums import (
     DocumentType,
     OrganizationType,
     UserRole,
+    VendorMemberRole,
     VendorStatus,
 )
-from app.dbmodel.models import Category, User, Vendor, VendorDocument, VendorVersion
+from app.dbmodel.models import (
+    Category,
+    User,
+    Vendor,
+    VendorDocument,
+    VendorMember,
+    VendorVersion,
+)
 
 DEMO_PASSWORD = "Password123!"
 
@@ -48,11 +58,13 @@ def _get_or_create_user(
             full_name=full_name,
             role=role.value,
             is_active=is_active,
+            email_verified=True,
             approval_limit=approval_limit,
             vendor_id=vendor_id,
         )
         db.add(user)
         db.flush()
+    sync_user_roles(db, user, [role.value])
     return user
 
 
@@ -73,7 +85,7 @@ def _seed_vendor(
         return db.get(Vendor, existing_user.vendor_id)
 
     now = datetime.now(UTC)
-    is_approved = status == VendorStatus.APPROVED
+    is_approved = status in (VendorStatus.APPROVED, VendorStatus.ACTIVE)
 
     vendor = Vendor(
         legal_name=legal_name,
@@ -86,7 +98,8 @@ def _seed_vendor(
         business_email=email.lower() if is_approved else None,
         phone=phone,
         bank_name="Demo National Bank" if is_approved else None,
-        bank_account_number=bank_account,
+        bank_account_number=encrypt_bank_account(bank_account) if bank_account else None,
+        bank_account_last4=bank_account[-4:] if bank_account else None,
         declaration_accepted=is_approved,
         declaration_version="v1" if is_approved else None,
         declaration_accepted_at=now if is_approved else None,   
@@ -106,6 +119,18 @@ def _seed_vendor(
         role=UserRole.VENDOR,
         vendor_id=vendor.id,
     )
+    if (
+        db.scalar(select(VendorMember).where(VendorMember.user_id == vendor_user.id))
+        is None
+    ):
+        db.add(
+            VendorMember(
+                vendor_id=vendor.id,
+                user_id=vendor_user.id,
+                member_role=VendorMemberRole.OWNER.value,
+                is_active=True,
+            )
+        )
 
     db.add(
         VendorVersion(
@@ -116,7 +141,7 @@ def _seed_vendor(
                 "registration_number": vendor.registration_number,
                 "tax_id": vendor.tax_id,
                 "status": vendor.status,
-                "bank_account_number": mask_bank_account(vendor.bank_account_number),
+                "bank_account_number": mask_bank_account(bank_account),
             },
             changed_by=vendor_user.id,
         )
@@ -157,6 +182,7 @@ def _migrate_old_demo_emails(db: Session) -> None:
 
 
 def seed_database(db: Session) -> None:
+    ensure_rbac_seeded(db)
     _migrate_old_demo_emails(db)
 
     # 3 categories (1 inactive)
@@ -203,8 +229,24 @@ def seed_database(db: Session) -> None:
         approval_limit=Decimal("1000000.00"),
     )
 
-    # 1 Admin & 1 inactive user
+    # 1 Admin, 1 inactive user & Phase 2 compliance/eval/finance/receiving/auditor accounts
     _get_or_create_user(db, "admin@gmail.com", "System Admin", UserRole.ADMIN)
+    _get_or_create_user(
+        db, "compliance1@gmail.com", "Compliance Manager 1", UserRole.COMPLIANCE_MANAGER
+    )
+    _get_or_create_user(db, "evaluator1@gmail.com", "Evaluator 1", UserRole.EVALUATOR)
+    _get_or_create_user(db, "evaluator2@gmail.com", "Evaluator 2", UserRole.EVALUATOR)
+    _get_or_create_user(
+        db,
+        "seniorfinance@gmail.com",
+        "Senior Finance Approver",
+        UserRole.SENIOR_FINANCE_APPROVER,
+        approval_limit=Decimal("2000000.00"),
+    )
+    _get_or_create_user(
+        db, "receiving1@gmail.com", "Receiving Officer 1", UserRole.RECEIVING_OFFICER
+    )
+    _get_or_create_user(db, "auditor1@gmail.com", "Auditor 1", UserRole.AUDITOR)
     _get_or_create_user(
         db,
         "inactive@gmail.com",
@@ -218,7 +260,7 @@ def seed_database(db: Session) -> None:
         db,
         email="vendor1@gmail.com",
         legal_name="Alpha Tech Supplies Ltd",
-        status=VendorStatus.APPROVED,
+        status=VendorStatus.ACTIVE,
         verifier=v1,
         reg_no="RC-100001",
         tax_id="TX100000001",
@@ -229,7 +271,7 @@ def seed_database(db: Session) -> None:
         db,
         email="vendor2@gmail.com",
         legal_name="Beta Office Solutions Ltd",
-        status=VendorStatus.APPROVED,
+        status=VendorStatus.ACTIVE,
         verifier=v1,
         reg_no="RC-100002",
         tax_id="TX100000002",
@@ -240,7 +282,7 @@ def seed_database(db: Session) -> None:
         db,
         email="vendor3@gmail.com",
         legal_name="Gamma Industrial Corp",
-        status=VendorStatus.APPROVED,
+        status=VendorStatus.ACTIVE,
         verifier=v1,
         reg_no="RC-100003",
         tax_id="TX100000003",
