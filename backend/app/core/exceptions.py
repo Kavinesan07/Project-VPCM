@@ -1,6 +1,7 @@
 from typing import Any
 
 
+# ------------------------ Core (Structured HTTP domain exception (code, message, details)) || Used by: __init__.py, core/dependencies.py, core/passwords.py, core/permissions.py (+more)
 class AppError(Exception):
     def __init__(
         self,

@@ -1,9 +1,10 @@
-from sqlalchemy import text
 import uvicorn
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-from app import app
+from app import app  # noqa: F401 - ASGI entry point for uvicorn
 from app.database import engine
-from app.dbmodel import models
+from app.dbmodel import models  # noqa: F401 - register models
 
 
 def check_db_connection() -> None:
@@ -11,7 +12,7 @@ def check_db_connection() -> None:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         print("Database connection check: SUCCESS")
-    except Exception as exc:
+    except (SQLAlchemyError, OSError) as exc:
         print(f"Database connection check: FAILED ({exc})")
 
 

@@ -4,6 +4,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import func, select, true
+from sqlalchemy.orm import Session
+
 from app.core.exceptions import AppError
 from app.core.rbac import (
     ensure_rbac_seeded,
@@ -43,10 +46,9 @@ from app.schemas.admin import (
 from app.schemas.auth import UserOut
 from app.services.audit_helper import write_audit
 from app.services.auth_service import build_user_out
-from sqlalchemy import func, select, true
-from sqlalchemy.orm import Session
 
 
+# -------------------------------------------------------------------- Used by routes: GET /api/v1/admin/users (admin.py) [READ]
 def list_users(
     db: Session,
     *,
@@ -77,6 +79,7 @@ def list_users(
     }
 
 
+# ----------------------------------------------------------------- Used by routes: POST /api/v1/admin/users (admin.py) [CREATE]
 def create_internal_user(
     db: Session, admin: User, payload: AdminUserCreateRequest
 ) -> UserOut:
@@ -124,6 +127,7 @@ def create_internal_user(
     return build_user_out(db, user)
 
 
+# ------------------------------------------------------ Used by routes: PATCH /api/v1/admin/users/{user_id} (admin.py) [UPDATE]
 def update_user(
     db: Session, admin: User, user_id: int, payload: AdminUserPatchRequest
 ) -> UserOut:
@@ -131,8 +135,8 @@ def update_user(
     if user is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="User not found.")
 
-    if "is_active" in payload.model_fields_set and payload.is_active is not None:
-        if user.id == admin.id and payload.is_active is False:
+    if user.id == admin.id:
+        if "is_active" in payload.model_fields_set and payload.is_active is False:
             raise AppError(
                 status_code=403,
                 code="FORBIDDEN",
@@ -257,6 +261,7 @@ def update_user(
     return build_user_out(db, user)
 
 
+# --------------------------------------------------- Used by routes: PATCH /api/v1/categories/{category_id} (admin.py) [UPDATE]
 def update_category(
     db: Session, admin: User, category_id: int, payload: CategoryPatchRequest
 ) -> Category:
@@ -285,6 +290,7 @@ def update_category(
     return cat
 
 
+# ---------------------------------------------------------- Used by routes: GET /api/v1/admin/approval-policy (admin.py) [READ]
 def get_current_approval_policy(db: Session) -> ApprovalPolicy:
     ensure_rbac_seeded(db)
     policy = db.scalar(select(ApprovalPolicy).order_by(ApprovalPolicy.version.desc()))
@@ -292,6 +298,7 @@ def get_current_approval_policy(db: Session) -> ApprovalPolicy:
     return policy
 
 
+# -------------------------------------------------------- Used by routes: PUT /api/v1/admin/approval-policy (admin.py) [UPDATE]
 def update_approval_policy(
     db: Session, admin: User, payload: ApprovalPolicyUpdateRequest
 ) -> ApprovalPolicy:
@@ -324,6 +331,7 @@ def update_approval_policy(
     return new_policy
 
 
+# ---------------------------------------------------------- Internal helper (_escape_csv_cell) | Used by: export_audit_logs_csv
 def _escape_csv_cell(val: Any) -> str:
     text = "" if val is None else str(val)
     if text and text[0] in ("=", "+", "-", "@"):
@@ -331,6 +339,7 @@ def _escape_csv_cell(val: Any) -> str:
     return text
 
 
+# --------------------------------------------------------------------- Used by routes: GET /api/v1/audit-logs (admin.py) [READ]
 def list_audit_logs(
     db: Session,
     *,
@@ -393,6 +402,7 @@ def list_audit_logs(
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
+# -------------------------------------------------------------- Used by routes: GET /api/v1/audit-logs/export (admin.py) [READ]
 def export_audit_logs_csv(
     db: Session,
     auditor: User,
@@ -455,6 +465,7 @@ def export_audit_logs_csv(
     return buf.getvalue()
 
 
+# ---------------------------------------------------------------------- Used by routes: GET /api/v1/dashboard (admin.py) [READ]
 def get_dashboard(db: Session, user: User) -> DashboardOut:
     role = user.role
     counts: dict[str, int | str] = {}

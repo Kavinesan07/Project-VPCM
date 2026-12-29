@@ -2,17 +2,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from app.dbmodel.base import Base, JSONNVarchar, UTCDateTime, utc_now
-from app.dbmodel.enums import (
-    ChangeRequestStatus,
-    DiscrepancyStatus,
-    PurchaseOrderStatus,
-    PurchaseStatus,
-    QuotationStatus,
-    RequirementStatus,
-    VendorMemberRole,
-    VendorStatus,
-)
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -27,6 +16,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.dbmodel.base import Base, JSONNVarchar, UTCDateTime, utc_now
+from app.dbmodel.enums import (
+    ChangeRequestStatus,
+    DiscrepancyStatus,
+    PurchaseOrderStatus,
+    PurchaseStatus,
+    QuotationStatus,
+    RequirementStatus,
+    VendorMemberRole,
+    VendorStatus,
+)
+
 
 class Role(Base):
     __tablename__ = "roles"
@@ -35,7 +36,7 @@ class Role(Base):
     name: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
-    permissions: Mapped[list["Permission"]] = relationship(
+    permissions: Mapped[list[Permission]] = relationship(
         "Permission",
         secondary="role_permissions",
         back_populates="roles",
@@ -49,7 +50,7 @@ class Permission(Base):
     code: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
-    roles: Mapped[list["Role"]] = relationship(
+    roles: Mapped[list[Role]] = relationship(
         "Role",
         secondary="role_permissions",
         back_populates="permissions",
@@ -95,11 +96,11 @@ class User(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    vendor: Mapped["Vendor | None"] = relationship(
+    vendor: Mapped[Vendor | None] = relationship(
         "Vendor", foreign_keys=[vendor_id], back_populates="users"
     )
-    roles: Mapped[list["Role"]] = relationship("Role", secondary="user_roles")
-    member_links: Mapped[list["VendorMember"]] = relationship(
+    roles: Mapped[list[Role]] = relationship("Role", secondary="user_roles")
+    member_links: Mapped[list[VendorMember]] = relationship(
         "VendorMember", back_populates="user"
     )
 
@@ -186,17 +187,17 @@ class Vendor(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    users: Mapped[list["User"]] = relationship(
+    users: Mapped[list[User]] = relationship(
         "User", foreign_keys=[User.vendor_id], back_populates="vendor"
     )
-    members: Mapped[list["VendorMember"]] = relationship(
+    members: Mapped[list[VendorMember]] = relationship(
         "VendorMember", back_populates="vendor"
     )
-    verifier: Mapped["User | None"] = relationship("User", foreign_keys=[verifier_id])
-    documents: Mapped[list["VendorDocument"]] = relationship(
+    verifier: Mapped[User | None] = relationship("User", foreign_keys=[verifier_id])
+    documents: Mapped[list[VendorDocument]] = relationship(
         "VendorDocument", back_populates="vendor"
     )
-    versions: Mapped[list["VendorVersion"]] = relationship(
+    versions: Mapped[list[VendorVersion]] = relationship(
         "VendorVersion", back_populates="vendor"
     )
 
@@ -229,8 +230,8 @@ class VendorMember(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    vendor: Mapped["Vendor"] = relationship("Vendor", back_populates="members")
-    user: Mapped["User"] = relationship("User", back_populates="member_links")
+    vendor: Mapped[Vendor] = relationship("Vendor", back_populates="members")
+    user: Mapped[User] = relationship("User", back_populates="member_links")
 
 
 class VendorMemberInvite(Base):
@@ -289,7 +290,7 @@ class VendorVersion(Base):
     changed_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    vendor: Mapped["Vendor"] = relationship("Vendor", back_populates="versions")
+    vendor: Mapped[Vendor] = relationship("Vendor", back_populates="versions")
 
     __table_args__ = (
         UniqueConstraint("vendor_id", "version_number", name="uq_vendor_versions_num"),
@@ -320,7 +321,7 @@ class VendorDocument(Base):
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    vendor: Mapped["Vendor"] = relationship("Vendor", back_populates="documents")
+    vendor: Mapped[Vendor] = relationship("Vendor", back_populates="documents")
 
     __table_args__ = (
         CheckConstraint(
@@ -392,21 +393,21 @@ class Requirement(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    category: Mapped["Category"] = relationship("Category")
-    owner: Mapped["User"] = relationship("User", foreign_keys=[created_by])
-    items: Mapped[list["RequirementItem"]] = relationship(
+    category: Mapped[Category] = relationship("Category")
+    owner: Mapped[User] = relationship("User", foreign_keys=[created_by])
+    items: Mapped[list[RequirementItem]] = relationship(
         "RequirementItem", back_populates="requirement"
     )
-    criteria: Mapped[list["EvaluationCriterion"]] = relationship(
+    criteria: Mapped[list[EvaluationCriterion]] = relationship(
         "EvaluationCriterion", back_populates="requirement"
     )
-    invitations: Mapped[list["Invitation"]] = relationship(
+    invitations: Mapped[list[Invitation]] = relationship(
         "Invitation", back_populates="requirement"
     )
-    evaluators: Mapped[list["RequirementEvaluator"]] = relationship(
+    evaluators: Mapped[list[RequirementEvaluator]] = relationship(
         "RequirementEvaluator", back_populates="requirement"
     )
-    versions: Mapped[list["RequirementVersion"]] = relationship(
+    versions: Mapped[list[RequirementVersion]] = relationship(
         "RequirementVersion", back_populates="requirement"
     )
 
@@ -442,7 +443,7 @@ class RequirementItem(Base):
     estimated_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    requirement: Mapped["Requirement"] = relationship("Requirement", back_populates="items")
+    requirement: Mapped[Requirement] = relationship("Requirement", back_populates="items")
 
     __table_args__ = (
         UniqueConstraint("requirement_id", "line_number", name="uq_req_items_line"),
@@ -465,7 +466,7 @@ class RequirementVersion(Base):
     changed_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    requirement: Mapped["Requirement"] = relationship("Requirement", back_populates="versions")
+    requirement: Mapped[Requirement] = relationship("Requirement", back_populates="versions")
 
     __table_args__ = (
         UniqueConstraint("requirement_id", "version_number", name="uq_req_versions_num"),
@@ -485,8 +486,8 @@ class RequirementEvaluator(Base):
     assigned_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    requirement: Mapped["Requirement"] = relationship("Requirement", back_populates="evaluators")
-    evaluator: Mapped["User"] = relationship("User", foreign_keys=[evaluator_id])
+    requirement: Mapped[Requirement] = relationship("Requirement", back_populates="evaluators")
+    evaluator: Mapped[User] = relationship("User", foreign_keys=[evaluator_id])
 
     __table_args__ = (
         UniqueConstraint("requirement_id", "evaluator_id", name="uq_req_evaluators"),
@@ -539,7 +540,7 @@ class EvaluationCriterion(Base):
     weight: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    requirement: Mapped["Requirement"] = relationship("Requirement", back_populates="criteria")
+    requirement: Mapped[Requirement] = relationship("Requirement", back_populates="criteria")
 
     __table_args__ = (
         CheckConstraint("weight >= 1 AND weight <= 100", name="ck_criteria_weight_range"),
@@ -560,9 +561,9 @@ class Invitation(Base):
     deadline_reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    requirement: Mapped["Requirement"] = relationship("Requirement", back_populates="invitations")
-    vendor: Mapped["Vendor"] = relationship("Vendor")
-    quotations: Mapped[list["Quotation"]] = relationship(
+    requirement: Mapped[Requirement] = relationship("Requirement", back_populates="invitations")
+    vendor: Mapped[Vendor] = relationship("Vendor")
+    quotations: Mapped[list[Quotation]] = relationship(
         "Quotation", back_populates="invitation"
     )
 
@@ -613,15 +614,15 @@ class Quotation(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    invitation: Mapped["Invitation"] = relationship("Invitation", back_populates="quotations")
-    vendor: Mapped["Vendor"] = relationship("Vendor")
-    items: Mapped[list["QuotationItem"]] = relationship(
+    invitation: Mapped[Invitation] = relationship("Invitation", back_populates="quotations")
+    vendor: Mapped[Vendor] = relationship("Vendor")
+    items: Mapped[list[QuotationItem]] = relationship(
         "QuotationItem", back_populates="quotation"
     )
-    scores: Mapped[list["QuotationScore"]] = relationship(
+    scores: Mapped[list[QuotationScore]] = relationship(
         "QuotationScore", back_populates="quotation"
     )
-    versions: Mapped[list["QuotationVersion"]] = relationship(
+    versions: Mapped[list[QuotationVersion]] = relationship(
         "QuotationVersion", back_populates="quotation"
     )
 
@@ -663,8 +664,8 @@ class QuotationItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
 
-    quotation: Mapped["Quotation"] = relationship("Quotation", back_populates="items")
-    requirement_item: Mapped["RequirementItem"] = relationship("RequirementItem")
+    quotation: Mapped[Quotation] = relationship("Quotation", back_populates="items")
+    requirement_item: Mapped[RequirementItem] = relationship("RequirementItem")
 
     __table_args__ = (
         UniqueConstraint("quotation_id", "requirement_item_id", name="uq_quote_items_req_item"),
@@ -687,7 +688,7 @@ class QuotationVersion(Base):
     changed_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    quotation: Mapped["Quotation"] = relationship("Quotation", back_populates="versions")
+    quotation: Mapped[Quotation] = relationship("Quotation", back_populates="versions")
 
     __table_args__ = (
         UniqueConstraint("quotation_id", "version_number", name="uq_quote_versions_num"),
@@ -714,8 +715,8 @@ class QuotationScore(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    quotation: Mapped["Quotation"] = relationship("Quotation", back_populates="scores")
-    criterion: Mapped["EvaluationCriterion"] = relationship("EvaluationCriterion")
+    quotation: Mapped[Quotation] = relationship("Quotation", back_populates="scores")
+    criterion: Mapped[EvaluationCriterion] = relationship("EvaluationCriterion")
 
     __table_args__ = (
         CheckConstraint("score >= 0 AND score <= 10", name="ck_quotation_scores_range"),
@@ -767,12 +768,12 @@ class Purchase(Base):
         UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    requirement: Mapped["Requirement"] = relationship("Requirement")
-    quotation: Mapped["Quotation"] = relationship("Quotation")
-    approvals: Mapped[list["PurchaseApproval"]] = relationship(
+    requirement: Mapped[Requirement] = relationship("Requirement")
+    quotation: Mapped[Quotation] = relationship("Quotation")
+    approvals: Mapped[list[PurchaseApproval]] = relationship(
         "PurchaseApproval", back_populates="purchase"
     )
-    purchase_order: Mapped["PurchaseOrder | None"] = relationship(
+    purchase_order: Mapped[PurchaseOrder | None] = relationship(
         "PurchaseOrder", back_populates="purchase", uselist=False
     )
 
@@ -796,8 +797,8 @@ class PurchaseApproval(Base):
     comment: Mapped[str] = mapped_column(String(1000), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    purchase: Mapped["Purchase"] = relationship("Purchase", back_populates="approvals")
-    approver: Mapped["User"] = relationship("User")
+    purchase: Mapped[Purchase] = relationship("Purchase", back_populates="approvals")
+    approver: Mapped[User] = relationship("User")
 
     __table_args__ = (
         UniqueConstraint(
@@ -845,18 +846,18 @@ class PurchaseOrder(Base):
     issued_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    purchase: Mapped["Purchase"] = relationship("Purchase", back_populates="purchase_order")
-    vendor: Mapped["Vendor"] = relationship("Vendor")
-    items: Mapped[list["PurchaseOrderItem"]] = relationship(
+    purchase: Mapped[Purchase] = relationship("Purchase", back_populates="purchase_order")
+    vendor: Mapped[Vendor] = relationship("Vendor")
+    items: Mapped[list[PurchaseOrderItem]] = relationship(
         "PurchaseOrderItem", back_populates="purchase_order"
     )
-    receipts: Mapped[list["POReceipt"]] = relationship(
+    receipts: Mapped[list[POReceipt]] = relationship(
         "POReceipt", back_populates="purchase_order"
     )
-    discrepancies: Mapped[list["PODiscrepancy"]] = relationship(
+    discrepancies: Mapped[list[PODiscrepancy]] = relationship(
         "PODiscrepancy", back_populates="purchase_order"
     )
-    performance: Mapped["VendorPerformance | None"] = relationship(
+    performance: Mapped[VendorPerformance | None] = relationship(
         "VendorPerformance", back_populates="purchase_order", uselist=False
     )
 
@@ -882,7 +883,7 @@ class PurchaseOrderItem(Base):
     ordered_qty: Mapped[int] = mapped_column(Integer, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
 
-    purchase_order: Mapped["PurchaseOrder"] = relationship("PurchaseOrder", back_populates="items")
+    purchase_order: Mapped[PurchaseOrder] = relationship("PurchaseOrder", back_populates="items")
 
     __table_args__ = (
         CheckConstraint("unit_price > 0", name="ck_poi_unit_price_pos"),
@@ -909,10 +910,10 @@ class POReceipt(Base):
     evidence_file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    purchase_order: Mapped["PurchaseOrder"] = relationship(
+    purchase_order: Mapped[PurchaseOrder] = relationship(
         "PurchaseOrder", back_populates="receipts"
     )
-    items: Mapped[list["POReceiptItem"]] = relationship(
+    items: Mapped[list[POReceiptItem]] = relationship(
         "POReceiptItem", back_populates="receipt"
     )
 
@@ -932,7 +933,7 @@ class POReceiptItem(Base):
     rejected_qty: Mapped[int] = mapped_column(Integer, nullable=False)
     damaged_qty: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    receipt: Mapped["POReceipt"] = relationship("POReceipt", back_populates="items")
+    receipt: Mapped[POReceipt] = relationship("POReceipt", back_populates="items")
 
     __table_args__ = (
         CheckConstraint("received_qty >= 0", name="ck_pri_received_non_neg"),
@@ -971,7 +972,7 @@ class PODiscrepancy(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    purchase_order: Mapped["PurchaseOrder"] = relationship(
+    purchase_order: Mapped[PurchaseOrder] = relationship(
         "PurchaseOrder", back_populates="discrepancies"
     )
 
@@ -993,7 +994,7 @@ class VendorPerformance(Base):
     rated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
-    purchase_order: Mapped["PurchaseOrder"] = relationship(
+    purchase_order: Mapped[PurchaseOrder] = relationship(
         "PurchaseOrder", back_populates="performance"
     )
 

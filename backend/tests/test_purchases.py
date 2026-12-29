@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -71,7 +71,7 @@ def _setup_under_evaluation(
     v1, v1_token = _create_vendor(db, "400001")
     v2, v2_token = _create_vendor(db, "400002")
 
-    deadline = datetime.now(timezone.utc) + timedelta(hours=48)
+    deadline = datetime.now(UTC) + timedelta(hours=48)
     req_res = client.post(
         "/api/v1/requirements",
         headers=_headers(proc_token),
@@ -596,9 +596,9 @@ def test_admin_audit_logs_user_management_and_dashboard(
     _, admin_token = _create_user(db, "admin@vpcm.com", UserRole.ADMIN)
     _, auditor_token = _create_user(db, "auditor@vpcm.com", UserRole.AUDITOR)
 
-    # Non-auditor (including Admin per P2-2) calling /audit-logs -> 403
+    # Non-admin/non-auditor calling /audit-logs -> 403; Admin & Auditor -> 200
     assert client.get("/api/v1/audit-logs", headers=_headers(proc_token)).status_code == 403
-    assert client.get("/api/v1/audit-logs", headers=_headers(admin_token)).status_code == 403
+    assert client.get("/api/v1/audit-logs", headers=_headers(admin_token)).status_code == 200
 
     # Admin creates an approver and updates limit & active status
     created = client.post(

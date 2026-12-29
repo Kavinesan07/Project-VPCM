@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { ApiError, apiRequest, downloadQuotationFile } from "../api";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { ApiError, apiRequest, downloadQuotationFile, toErrorState } from "../api";
+import PageAlert from "../components/PageAlert";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
+import { useAuth } from "../context/useAuth";
 
 const UOM_OPTIONS = ["EACH", "BOX", "KG", "LITRE", "HOUR"];
 
@@ -35,11 +38,27 @@ function toLocalInputDatetime(iso) {
 }
 
 export default function Requirements() {
+  const { user } = useAuth();
+  const location = useLocation();
+  const isOfficer = user?.role === "PROCUREMENT_OFFICER" || !user?.role;
+  const isEvaluator = user?.role === "EVALUATOR";
+
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [approvedVendors, setApprovedVendors] = useState([]);
   const [selected, setSelected] = useState(null);
   const [quotationsState, setQuotationsState] = useState(null);
+  const [evalSummary, setEvalSummary] = useState(null);
+  const [declarationRequired, setDeclarationRequired] = useState(false);
+  const [panelIdsInput, setPanelIdsInput] = useState("");
+  const [addEvalIdInput, setAddEvalIdInput] = useState("");
+  const [declForm, setDeclForm] = useState({
+    has_conflict: false,
+    conflicted_vendor_ids: "",
+    statement_confirmed: false,
+    notes: "",
+  });
+  const [reqItemsForm, setReqItemsForm] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [inviteVendorId, setInviteVendorId] = useState("");
   const [cancelReason, setCancelReason] = useState("");
@@ -53,6 +72,13 @@ export default function Requirements() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
+  const detailRef = useRef(null);
+
+  const scrollToDetail = () => {
+    window.setTimeout(() => {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
 
   const refreshList = async () => {
     const res = await apiRequest("/requirements?page=1&page_size=50");
@@ -64,16 +90,18 @@ export default function Requirements() {
     Promise.all([
       apiRequest("/requirements?page=1&page_size=50"),
       apiRequest("/categories"),
-      apiRequest("/vendors?status=APPROVED&page=1&page_size=100"),
+      isOfficer ? apiRequest("/vendors?page=1&page_size=100") : Promise.resolve({ items: [] }),
     ])
       .then(([reqRes, catRes, venRes]) => {
         if (!active) return;
         setItems(reqRes.items || []);
         setCategories(catRes || []);
-        setApprovedVendors(venRes.items || []);
+        setApprovedVendors(
+          (venRes.items || []).filter((v) => ["ACTIVE", "APPROVED"].includes(v.status))
+        );
       })
       .catch((err) => {
-        if (active) setError(err instanceof ApiError ? err.message : "Failed to load data.");
+        if (active) setError(toErrorState(err, "Failed to load data."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -81,7 +109,7 @@ export default function Requirements() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isOfficer]);
 
   const totalWeight = form.criteria.reduce((sum, c) => sum + (Number(c.weight) || 0), 0);
   const previewTotal =
@@ -91,6 +119,7 @@ export default function Requirements() {
 
   const openCreate = () => {
     setSelected(null);
+    setReqItemsForm([]);
     setForm({
       ...EMPTY_FORM,
       category_id: categories[0]?.id ? String(categories[0].id) : "",
@@ -100,11 +129,13 @@ export default function Requirements() {
     setError("");
     setSuccess("");
     setMode("FORM");
+    scrollToDetail();
   };
 
-  const openDetail = async (reqId) => {
+  const openDetail = useCallback(async (reqId) => {
     setError("");
     setSuccess("");
+    setDeclarationRequired(false);
     try {
       const detail = await apiRequest(`/requirements/${reqId}`);
       setSelected(detail);
@@ -112,23 +143,57 @@ export default function Requirements() {
       setScoringQuote(null);
       setManualScores({});
       setRecommendReason("");
+
+      try {
+        const sum = await apiRequest(`/requirements/${reqId}/evaluations/summary`);
+        setEvalSummary(sum);
+        setPanelIdsInput((sum?.evaluators || []).map((e) => e.evaluator_id).join(", "));
+      } catch {
+        setEvalSummary(null);
+      }
+
       if (detail.status !== "DRAFT" && detail.status !== "CANCELLED") {
-        const qRes = await apiRequest(`/requirements/${reqId}/quotations`);
-        setQuotationsState(qRes);
-        const firstQ = qRes.quotations?.[0];
-        setRecommendQuotationId(firstQ ? String(firstQ.id) : "");
+        try {
+          const qRes = await apiRequest(`/requirements/${reqId}/quotations`);
+          setQuotationsState(qRes);
+          const firstQ = qRes.quotations?.[0];
+          setRecommendQuotationId(firstQ ? String(firstQ.id) : "");
+        } catch (qErr) {
+          setQuotationsState(null);
+          if (qErr instanceof ApiError && qErr.code === "DECLARATION_REQUIRED") {
+            setDeclarationRequired(true);
+          }
+        }
       } else {
         setQuotationsState(null);
         setRecommendQuotationId("");
       }
       setMode("DETAIL");
+      scrollToDetail();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load requirement.");
+      setError(toErrorState(err, "Failed to load requirement."));
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const focusId = Number(new URLSearchParams(location.search).get("focusId")) || 0;
+    if (!focusId) return undefined;
+    const timer = window.setTimeout(() => {
+      openDetail(focusId);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [location.search, openDetail]);
 
   const openEditDraft = () => {
     if (!selected) return;
+    setReqItemsForm(
+      (selected.items || []).map((it) => ({
+        description: it.description,
+        quantity: String(it.quantity),
+        unit_of_measure: it.unit_of_measure,
+        estimated_unit_price: String(it.estimated_unit_price),
+      }))
+    );
     setForm({
       title: selected.title || "",
       category_id: String(selected.category_id || ""),
@@ -201,6 +266,14 @@ export default function Requirements() {
       payload.quotation_deadline = new Date(form.quotation_deadline).toISOString();
     }
     if (form.delivery_target) payload.delivery_target = form.delivery_target;
+    if (reqItemsForm.length > 0) {
+      payload.items = reqItemsForm.map((it) => ({
+        description: it.description.trim(),
+        quantity: Number(it.quantity),
+        unit_of_measure: it.unit_of_measure,
+        estimated_unit_price: it.estimated_unit_price,
+      }));
+    }
     payload.criteria = form.criteria;
 
     try {
@@ -224,14 +297,8 @@ export default function Requirements() {
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fieldErrors);
-        setError(
-          err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-        );
-      } else {
-        setError("Failed to save requirement.");
       }
+      setError(toErrorState(err, "Failed to save requirement."));
     } finally {
       setBusy(false);
     }
@@ -294,13 +361,7 @@ export default function Requirements() {
       await openDetail(updated.id);
       setSuccess(`Requirement moved to ${updated.status}.`);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-          : `Failed to ${action}.`
-      );
+      setError(toErrorState(err, `Failed to ${action}.`));
     } finally {
       setBusy(false);
     }
@@ -347,13 +408,7 @@ export default function Requirements() {
       await openDetail(selected.id);
       setSuccess(`Saved evaluation scores for ${scoringQuote.vendor_name}.`);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-          : "Failed to save scores."
-      );
+      setError(toErrorState(err, "Failed to save scores."));
     } finally {
       setBusy(false);
     }
@@ -380,13 +435,101 @@ export default function Requirements() {
         `Recommended quotation #${purchase.quotation_id} (${purchase.currency} ${purchase.amount}). Approvals required: ${purchase.required_approvals}.`
       );
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-          : "Failed to recommend quotation."
-      );
+      setError(toErrorState(err, "Failed to recommend quotation."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAssignPanel = async (e) => {
+    e.preventDefault();
+    if (!selected) return;
+    const ids = panelIdsInput
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/evaluators`, {
+        method: "PUT",
+        body: JSON.stringify({ evaluator_ids: ids }),
+      });
+      await openDetail(selected.id);
+      setSuccess("Evaluation panel assigned.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to assign evaluation panel.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddEvaluator = async (e) => {
+    e.preventDefault();
+    if (!selected || !addEvalIdInput.trim()) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/evaluators`, {
+        method: "POST",
+        body: JSON.stringify({ evaluator_id: Number(addEvalIdInput.trim()) }),
+      });
+      setAddEvalIdInput("");
+      await openDetail(selected.id);
+      setSuccess("Evaluator added to panel.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to add evaluator.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFileDeclaration = async (e) => {
+    e.preventDefault();
+    if (!selected) return;
+    const vIds = declForm.has_conflict
+      ? declForm.conflicted_vendor_ids
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/conflict-declarations`, {
+        method: "POST",
+        body: JSON.stringify({
+          has_conflict: declForm.has_conflict,
+          conflicted_vendor_ids: vIds,
+          statement_confirmed: declForm.statement_confirmed,
+          notes: declForm.notes.trim() || null,
+        }),
+      });
+      setSuccess("Conflict declaration submitted.");
+      await openDetail(selected.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to file declaration.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitEvaluation = async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/requirements/${selected.id}/evaluations/submit`, {
+        method: "POST",
+      });
+      setSuccess("Your evaluation scores have been submitted and locked.");
+      await openDetail(selected.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to submit evaluation.");
     } finally {
       setBusy(false);
     }
@@ -422,8 +565,12 @@ export default function Requirements() {
           </div>
         </div>
 
-        {error && <div className="alert alert-danger mb-3">{error}</div>}
-        {success && <div className="alert alert-success mb-3">{success}</div>}
+        <PageAlert
+          error={error}
+          success={success}
+          onDismissError={() => setError("")}
+          onDismissSuccess={() => setSuccess("")}
+        />
 
         {mode === "LIST" && (
           <div className="surface-card rounded-4 p-3">
@@ -610,6 +757,109 @@ export default function Requirements() {
               </div>
             </div>
 
+            {/* Optional Multi-Line Requirement Items (P2-7) */}
+            <div className="surface-card rounded-4 p-4 mb-4">
+              <div className="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                  <h5 className="fw-bold text-accent mb-0">Line Items (Optional Multi-Line, 1–20)</h5>
+                  <small className="text-secondary">
+                    Add multiple line items or leave empty to use the single-item fields above.
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReqItemsForm((prev) => [
+                      ...prev,
+                      {
+                        description: "",
+                        quantity: "1",
+                        unit_of_measure: "EACH",
+                        estimated_unit_price: "100.00",
+                      },
+                    ])
+                  }
+                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                >
+                  + Add Line Item
+                </button>
+              </div>
+              {reqItemsForm.map((it, idx) => (
+                <div className="row g-2 align-items-center mb-2" key={idx}>
+                  <div className="col-md-5">
+                    <input
+                      className="form-control form-control-sm"
+                      placeholder="Item description"
+                      value={it.description}
+                      onChange={(e) =>
+                        setReqItemsForm((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, description: e.target.value } : r))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control form-control-sm"
+                      value={it.quantity}
+                      onChange={(e) =>
+                        setReqItemsForm((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="col-md-2">
+                    <select
+                      className="form-select form-select-sm"
+                      value={it.unit_of_measure}
+                      onChange={(e) =>
+                        setReqItemsForm((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, unit_of_measure: e.target.value } : r
+                          )
+                        )
+                      }
+                    >
+                      {UOM_OPTIONS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-md-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      className="form-control form-control-sm"
+                      value={it.estimated_unit_price}
+                      onChange={(e) =>
+                        setReqItemsForm((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, estimated_unit_price: e.target.value } : r
+                          )
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="col-md-1 text-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReqItemsForm((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="btn btn-sm btn-outline-danger"
+                    >
+                      x
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
             {/* Dynamic Criteria Builder */}
             <div className="surface-card rounded-4 p-4 mb-4">
               <div className="d-flex align-items-center justify-content-between mb-3">
@@ -693,7 +943,7 @@ export default function Requirements() {
         )}
 
         {mode === "DETAIL" && selected && (
-          <div className="row g-4">
+          <div className="row g-4" ref={detailRef}>
             <div className="col-lg-7">
               <div className="surface-card rounded-4 p-4 mb-4">
                 <div className="d-flex justify-content-between align-items-start gap-2 mb-3">
@@ -729,6 +979,35 @@ export default function Requirements() {
 
                 <p className="small text-secondary mb-3">{selected.description || "No description."}</p>
 
+                {selected.items?.length > 0 && (
+                  <div className="mb-3">
+                    <div className="small fw-bold text-accent mb-2">Line Items ({selected.items.length})</div>
+                    <table className="table table-dark table-sm small mb-0">
+                      <thead>
+                        <tr className="text-secondary">
+                          <th>#</th>
+                          <th>Description</th>
+                          <th>Qty</th>
+                          <th>Est. Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selected.items.map((it) => (
+                          <tr key={it.id}>
+                            <td>{it.line_number}</td>
+                            <td>{it.description}</td>
+                            <td>
+                              {it.quantity} {it.unit_of_measure}
+                            </td>
+                            <td>{it.estimated_total}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {isOfficer && (
                 <div className="d-flex flex-wrap gap-2">
                   {selected.status === "DRAFT" && (
                     <>
@@ -760,8 +1039,9 @@ export default function Requirements() {
                     </button>
                   )}
                 </div>
+                )}
 
-                {["DRAFT", "PUBLISHED", "UNDER_EVALUATION"].includes(selected.status) && (
+                {isOfficer && ["DRAFT", "PUBLISHED", "UNDER_EVALUATION"].includes(selected.status) && (
                   <div className="mt-4 pt-3 border-top border-secondary-subtle">
                     <div className="input-group input-group-sm">
                       <input
@@ -783,6 +1063,69 @@ export default function Requirements() {
                   </div>
                 )}
               </div>
+
+              {/* Conflict of Interest Declaration (Evaluator) */}
+              {isEvaluator && selected.status === "UNDER_EVALUATION" && (
+                <form
+                  onSubmit={handleFileDeclaration}
+                  className={`surface-card rounded-4 p-4 mb-4 ${
+                    declarationRequired ? "border border-warning" : ""
+                  }`}
+                >
+                  <h5 className="fw-bold text-accent mb-2">
+                    {declarationRequired
+                      ? "Conflict of Interest Declaration Required"
+                      : "File Additional Conflict Declaration"}
+                  </h5>
+                  <div className="form-check mb-2">
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={declForm.has_conflict}
+                      onChange={(e) =>
+                        setDeclForm((p) => ({ ...p, has_conflict: e.target.checked }))
+                      }
+                    />
+                    <label className="form-check-label small">
+                      I have a conflict of interest with one or more invited vendors
+                    </label>
+                  </div>
+                  {declForm.has_conflict && (
+                    <input
+                      className="form-control form-control-sm mb-2"
+                      placeholder="Conflicted Vendor IDs (comma-separated, e.g. 1, 3)"
+                      value={declForm.conflicted_vendor_ids}
+                      onChange={(e) =>
+                        setDeclForm((p) => ({ ...p, conflicted_vendor_ids: e.target.value }))
+                      }
+                      required
+                    />
+                  )}
+                  <div className="form-check mb-2">
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={declForm.statement_confirmed}
+                      onChange={(e) =>
+                        setDeclForm((p) => ({ ...p, statement_confirmed: e.target.checked }))
+                      }
+                      required
+                    />
+                    <label className="form-check-label small text-warning">
+                      I have no other conflict of interest
+                    </label>
+                  </div>
+                  <input
+                    className="form-control form-control-sm mb-3"
+                    placeholder="Optional notes..."
+                    value={declForm.notes}
+                    onChange={(e) => setDeclForm((p) => ({ ...p, notes: e.target.value }))}
+                  />
+                  <button type="submit" disabled={busy} className="btn btn-sm accent-btn rounded-pill px-4">
+                    Submit Declaration
+                  </button>
+                </form>
+              )}
 
               {/* Sealed / Unsealed Quotations */}
               {quotationsState && (
@@ -971,7 +1314,8 @@ export default function Requirements() {
                       )}
 
                       {selected.status === "UNDER_EVALUATION" &&
-                        quotationsState.quotations.every((q) => q.weighted_total !== null) && (
+                        quotationsState.quotations.every((q) => q.weighted_total !== null) &&
+                        isOfficer && (
                           <form
                             onSubmit={handleRecommend}
                             className="mt-4 p-3 rounded-3 bg-app border border-secondary-subtle"
@@ -1013,14 +1357,94 @@ export default function Requirements() {
                             </button>
                           </form>
                         )}
+                      {isEvaluator && selected.status === "UNDER_EVALUATION" && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={handleSubmitEvaluation}
+                            className="btn btn-success rounded-pill px-4"
+                          >
+                            Submit &amp; Lock My Evaluation Scores
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Right: Invitations & Criteria */}
+            {/* Right: Invitations, Evaluation Panel & Criteria */}
             <div className="col-lg-5">
+              {evalSummary && (
+                <div className="surface-card rounded-4 p-4 mb-4">
+                  <h5 className="fw-bold text-accent mb-3">
+                    Evaluation Panel ({evalSummary.evaluators?.length || 0})
+                  </h5>
+                  {evalSummary.warnings?.map((w, idx) => (
+                    <div key={idx} className="alert alert-warning small py-2 mb-2">
+                      {w}
+                    </div>
+                  ))}
+                  {isOfficer && selected.status === "DRAFT" && (
+                    <form onSubmit={handleAssignPanel} className="input-group input-group-sm mb-3">
+                      <input
+                        className="form-control"
+                        placeholder="Evaluator User IDs (2-3, e.g. 5, 6)"
+                        value={panelIdsInput}
+                        onChange={(e) => setPanelIdsInput(e.target.value)}
+                      />
+                      <button type="submit" disabled={busy} className="btn accent-btn">
+                        Set Panel
+                      </button>
+                    </form>
+                  )}
+                  {isOfficer && selected.status === "UNDER_EVALUATION" && (
+                    <form onSubmit={handleAddEvaluator} className="input-group input-group-sm mb-3">
+                      <input
+                        type="number"
+                        min="1"
+                        className="form-control"
+                        placeholder="Add Evaluator User ID"
+                        value={addEvalIdInput}
+                        onChange={(e) => setAddEvalIdInput(e.target.value)}
+                      />
+                      <button type="submit" disabled={busy} className="btn btn-outline-warning">
+                        + Add Evaluator
+                      </button>
+                    </form>
+                  )}
+                  {(evalSummary.evaluators || []).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle small d-flex justify-content-between align-items-center mb-2"
+                    >
+                      <span>
+                        {ev.evaluator_name || `User #${ev.evaluator_id}`}
+                      </span>
+                      <span className="text-secondary">
+                        {ev.submitted ? "Submitted" : ev.has_declared ? "Declared" : "Pending"}
+                      </span>
+                    </div>
+                  ))}
+                  {evalSummary.rankings?.length > 0 && (
+                    <div className="mt-3 pt-2 border-top border-secondary-subtle small">
+                      <div className="fw-bold text-accent mb-1">Combined Rankings</div>
+                      {evalSummary.rankings.map((r) => (
+                        <div key={r.quotation_id} className="d-flex justify-content-between py-1">
+                          <span>
+                            #{r.rank} {r.vendor_name}
+                            {r.tied_with_next ? " (TIE)" : ""}
+                          </span>
+                          <strong className="text-info">{r.weighted_total ?? "—"}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="surface-card rounded-4 p-4 mb-4">
                 <h5 className="fw-bold text-accent mb-3">
                   Invited Vendors ({selected.invitations?.length || 0})

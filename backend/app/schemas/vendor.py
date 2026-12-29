@@ -21,6 +21,7 @@ from app.dbmodel.enums import (
 from app.schemas.common import ORMResponseModel, StrictRequestModel, strip_and_check_len
 
 
+# ------------------------------------------------------------------------------------ Routes: PATCH /api/v1/vendors/me [UPDATE]
 class VendorPatchRequest(StrictRequestModel):
     version: int = Field(..., ge=1)
     change_reason: str | None = None
@@ -113,6 +114,7 @@ class VendorPatchRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes: POST /api/v1/vendors/me/documents [CREATE]; POST /api/v1/vendors/{vendor_id}/documents/{doc_id}/decision [ACTION]
 class VendorDocumentOut(ORMResponseModel):
     id: int
     vendor_id: int
@@ -129,6 +131,7 @@ class VendorDocumentOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------ Routes: GET /api/v1/vendors/me [READ]; PATCH /api/v1/vendors/me [UPDATE]; POST /api/v1/vendors/me/submit [ACTION]; +9 more
 class VendorOut(ORMResponseModel):
     id: int
     legal_name: str
@@ -166,6 +169,7 @@ class VendorOut(ORMResponseModel):
         return mask_bank_account(v)
 
 
+# ----------------------------------------------------------------- Routes (via PaginatedVendorsOut): GET /api/v1/vendors [READ]
 class VendorListItemOut(ORMResponseModel):
     id: int
     legal_name: str
@@ -178,6 +182,7 @@ class VendorListItemOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------------------------------------------------- Routes: GET /api/v1/vendors [READ]
 class PaginatedVendorsOut(BaseModel):
     items: list[VendorListItemOut]
     total: int
@@ -185,6 +190,7 @@ class PaginatedVendorsOut(BaseModel):
     page_size: int
 
 
+# ---------------------------------------------------------------------- Routes: GET /api/v1/vendors/{vendor_id}/versions [READ]
 class VendorVersionOut(ORMResponseModel):
     id: int
     vendor_id: int
@@ -195,6 +201,7 @@ class VendorVersionOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------ Routes: POST /api/v1/vendors/{vendor_id}/documents/{doc_id}/decision [ACTION]
 class DocumentDecisionRequest(StrictRequestModel):
     decision: DocumentDecision
     comment: str | None = None
@@ -206,6 +213,7 @@ class DocumentDecisionRequest(StrictRequestModel):
         return strip_and_check_len(v, "comment", 10, 500)
 
 
+# ------------------------ Routes: POST /api/v1/vendors/{vendor_id}/return [ACTION]; POST /api/v1/vendors/{vendor_id}/reject [ACTION]
 class VerificationCommentRequest(StrictRequestModel):
     comment: str
 
@@ -217,6 +225,7 @@ class VerificationCommentRequest(StrictRequestModel):
         return cleaned
 
 
+# -------------------------------------------------------------------- Routes: POST /api/v1/vendors/{vendor_id}/approve [ACTION]
 class VerificationApproveRequest(StrictRequestModel):
     comment: str | None = None
 
@@ -226,6 +235,7 @@ class VerificationApproveRequest(StrictRequestModel):
         return strip_and_check_len(v, "comment", 10, 1000)
 
 
+# ------------------------------------------------------------------ Routes: POST /api/v1/vendors/{vendor_id}/recommend [ACTION]
 class ComplianceRecommendRequest(StrictRequestModel):
     decision: ComplianceRecommendationDecision
     comment: str
@@ -238,6 +248,7 @@ class ComplianceRecommendRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------------------------------------------- Routes: POST /api/v1/vendors/{vendor_id}/final-decision [ACTION]
 class ComplianceFinalDecisionRequest(StrictRequestModel):
     decision: ComplianceFinalDecision
     comment: str
@@ -250,6 +261,7 @@ class ComplianceFinalDecisionRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes: POST /api/v1/vendors/{vendor_id}/suspend [ACTION]; POST /api/v1/vendors/{vendor_id}/reinstate [ACTION]
 class VendorStatusReasonRequest(StrictRequestModel):
     reason: str
 
@@ -261,6 +273,7 @@ class VendorStatusReasonRequest(StrictRequestModel):
         return cleaned
 
 
+# ----------------------------------------------------------------------------- Routes: POST /api/v1/vendors/me/members [CREATE]
 class VendorMemberInviteRequest(StrictRequestModel):
     email: EmailStr
     member_role: VendorMemberRole = VendorMemberRole.STAFF
@@ -271,6 +284,7 @@ class VendorMemberInviteRequest(StrictRequestModel):
         return str(v).lower()
 
 
+# -------------------------------------------------------------------------------- Routes: GET /api/v1/vendors/me/members [READ]
 class VendorMemberOut(ORMResponseModel):
     id: int
     vendor_id: int
@@ -282,6 +296,7 @@ class VendorMemberOut(ORMResponseModel):
     created_at: datetime
 
 
+# ----------------------------------------------------------------------------- Routes: POST /api/v1/vendors/me/members [CREATE]
 class VendorMemberInviteOut(BaseModel):
     id: int
     vendor_id: int
@@ -291,6 +306,7 @@ class VendorMemberInviteOut(BaseModel):
     expires_at: datetime
 
 
+# --------------------------------------------------------------------- Routes: POST /api/v1/vendors/me/change-requests [CREATE]
 class VendorChangeRequestCreate(StrictRequestModel):
     change_type: ChangeRequestType
     contact_name: str | None = None
@@ -348,6 +364,7 @@ class VendorChangeRequestCreate(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes: POST /api/v1/vendors/change-requests/{request_id}/verify [ACTION]; POST /api/v1/vendors/change-requests/{request_id}/decide [ACTION]
 class VendorChangeDecisionRequest(StrictRequestModel):
     approve: bool
     comment: str
@@ -360,6 +377,7 @@ class VendorChangeDecisionRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes: POST /api/v1/vendors/me/change-requests [CREATE]; GET /api/v1/vendors/change-requests [READ]; POST /api/v1/vendors/change-requests/{request_id}/verify [ACTION]; +1 more
 class VendorChangeRequestOut(ORMResponseModel):
     id: int
     vendor_id: int
@@ -378,18 +396,21 @@ class VendorChangeRequestOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------------------------ Routes: GET /api/v1/vendors/{vendor_id}/bank-details [READ]
 class UnmaskedBankDetailsOut(BaseModel):
     vendor_id: int
     bank_name: str | None = None
     bank_account_number: str | None = None
 
 
+# ------------------------ Routes (via VersionCompareOut): GET /api/v1/quotations/{quotation_id}/versions/compare [READ]; GET /api/v1/requirements/{requirement_id}/versions/compare [READ]; GET /api/v1/vendors/{vendor_id}/versions/compare [READ]
 class VersionDiffItemOut(BaseModel):
     field: str
     old: Any = None
     new: Any = None
 
 
+# ------------------------ Routes: GET /api/v1/quotations/{quotation_id}/versions/compare [READ]; GET /api/v1/requirements/{requirement_id}/versions/compare [READ]; GET /api/v1/vendors/{vendor_id}/versions/compare [READ]
 class VersionCompareOut(BaseModel):
     entity_type: str
     entity_id: int

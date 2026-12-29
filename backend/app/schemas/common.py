@@ -9,6 +9,7 @@ TrimmedName = Annotated[
 ]
 
 
+# ------------------------ Schema Validator (strip_and_check_len) | Used by: schemas/admin.py, schemas/auth.py, schemas/purchase.py, schemas/quotation.py, schemas/requirement.py, schemas/vendor.py
 def strip_and_check_len(
     value: str | None, field_name: str, min_len: int, max_len: int
 ) -> str | None:
@@ -22,6 +23,7 @@ def strip_and_check_len(
     return cleaned
 
 
+# ------------------------------------------------------------------ Schema Validator (to_utc) | Used by: schemas/requirement.py
 def to_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -30,6 +32,7 @@ def to_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(UTC)
 
 
+# ------------------------------------ Schema Validator (validate_money) | Used by: schemas/quotation.py, schemas/requirement.py
 def validate_money(v: Decimal | None, field_name: str) -> Decimal | None:
     if v is None:
         return None
@@ -40,12 +43,14 @@ def validate_money(v: Decimal | None, field_name: str) -> Decimal | None:
     return v
 
 
+# ------------------------ Schema (StrictRequestModel) | Used by: schemas/admin.py, schemas/auth.py, schemas/purchase.py, schemas/quotation.py, schemas/requirement.py, schemas/vendor.py
 class StrictRequestModel(BaseModel):
     """Base for all incoming JSON request bodies (rejects unknown fields -> 422)."""
 
     model_config = ConfigDict(extra="forbid")
 
 
+# ------------------------ Schema (ORMResponseModel) | Used by: routes/notifications.py, schemas/admin.py, schemas/auth.py, schemas/purchase.py, schemas/quotation.py, schemas/requirement.py, schemas/vendor.py
 class ORMResponseModel(BaseModel):
     """Base for outgoing responses mapped from SQLAlchemy models."""
 

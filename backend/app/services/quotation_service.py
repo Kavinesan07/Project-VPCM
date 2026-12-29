@@ -19,6 +19,7 @@ from app.dbmodel.enums import (
     VendorStatus,
 )
 from app.dbmodel.models import (
+    ConflictDeclaration,
     EvaluationCriterion,
     Invitation,
     Purchase,
@@ -27,6 +28,7 @@ from app.dbmodel.models import (
     QuotationScore,
     QuotationVersion,
     Requirement,
+    RequirementEvaluator,
     RequirementItem,
     User,
     Vendor,
@@ -48,6 +50,7 @@ from app.schemas.quotation import (
 from app.schemas.requirement import RequirementDetailOut
 from app.schemas.vendor import VersionCompareOut, VersionDiffItemOut
 from app.services.audit_helper import write_audit
+from app.services.notification_service import notify_users
 from app.services.requirement_service import REQUIREMENT_TRANSITIONS, _build_detail_out
 from app.services.storage_service import (
     delete_document_best_effort,
@@ -70,6 +73,7 @@ ELIGIBLE_VENDOR_STATUSES = {
 }
 
 
+# ------------------------ Internal helper (_quotation_items_out) | Used by: _build_quotation_snapshot, _to_quotation_out, update_quotation_item
 def _quotation_items_out(db: Session, quotation_id: int) -> list[QuotationItemOut]:
     rows = db.execute(
         select(QuotationItem, RequirementItem)
@@ -92,6 +96,7 @@ def _quotation_items_out(db: Session, quotation_id: int) -> list[QuotationItemOu
     ]
 
 
+# --------------------------------------------- Internal helper (_build_quotation_snapshot) | Used by: _record_quotation_version
 def _build_quotation_snapshot(db: Session, q: Quotation) -> dict[str, Any]:
     items = _quotation_items_out(db, q.id)
     return {
@@ -117,6 +122,7 @@ def _build_quotation_snapshot(db: Session, q: Quotation) -> dict[str, Any]:
     }
 
 
+# ------------------------ Internal helper (_record_quotation_version) | Used by: create_quotation_draft, revise_quotation, submit_quotation
 def _record_quotation_version(
     db: Session, q: Quotation, changed_by: int, *, change_reason: str | None = None
 ) -> None:
@@ -139,6 +145,7 @@ def _record_quotation_version(
     )
 
 
+# ----------------------------------------------------------------------- Service helper | Used by: services/purchase_service.py
 def _to_quotation_out(
     db: Session, q: Quotation, *, include_scores: bool = False
 ) -> QuotationOut:
@@ -193,6 +200,62 @@ def _to_quotation_out(
     )
 
 
+# --------------------------------------- Service helper | Used by: quotation_service, purchase_service
+def get_evaluator_conflicts(
+    db: Session, requirement_id: int, evaluator_id: int
+) -> tuple[bool, set[int]]:
+    decls = list(
+        db.scalars(
+            select(ConflictDeclaration).where(
+                ConflictDeclaration.requirement_id == requirement_id,
+                ConflictDeclaration.evaluator_id == evaluator_id,
+            )
+        ).all()
+    )
+    if not decls:
+        return False, set()
+    conflicted: set[int] = set()
+    for d in decls:
+        conflicted.update(int(vid) for vid in (d.conflicted_vendor_ids or []))
+    return True, conflicted
+
+
+# --------------------------------------- Service helper | Used by: quotation_service
+def _require_evaluator_quotation_access(
+    db: Session, evaluator: User, q: Quotation
+) -> None:
+    assigned = db.scalar(
+        select(RequirementEvaluator.id).where(
+            RequirementEvaluator.requirement_id == q.requirement_id,
+            RequirementEvaluator.evaluator_id == evaluator.id,
+        )
+    )
+    if assigned is None:
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="You are not assigned to the evaluation panel for this requirement.",
+        )
+    req = db.get(Requirement, q.requirement_id)
+    if (
+        req is None
+        or req.status not in OPEN_AFTER_CLOSE_STATUSES
+        or q.status != QuotationStatus.SUBMITTED.value
+    ):
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+    has_declared, conflicted_vendors = get_evaluator_conflicts(db, req.id, evaluator.id)
+    if not has_declared:
+        raise AppError(
+            status_code=403,
+            code="DECLARATION_REQUIRED",
+            message="Submit a conflict-of-interest declaration before viewing quotations.",
+        )
+    if q.vendor_id in conflicted_vendors:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+
+
+# ----------------------------------------------------------------------- Service helper | Used by: services/purchase_service.py
 def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
     criteria = list(
         db.scalars(
@@ -212,6 +275,20 @@ def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
     if not submitted_quotes:
         return
 
+    panel_evaluators = list(
+        db.scalars(
+            select(RequirementEvaluator.evaluator_id).where(
+                RequirementEvaluator.requirement_id == requirement_id
+            )
+        ).all()
+    )
+    panel_set = set(panel_evaluators)
+    conflicts_by_eval = (
+        {eid: get_evaluator_conflicts(db, requirement_id, eid)[1] for eid in panel_set}
+        if panel_set
+        else {}
+    )
+
     lowest_total = min(q.total_price for q in submitted_quotes)
     price_criterion = next(
         (c for c in criteria if c.criterion_type == CriterionType.PRICE.value), None
@@ -227,21 +304,47 @@ def recalculate_requirement_scores(db: Session, requirement_id: int) -> None:
                 select(QuotationScore).where(QuotationScore.quotation_id == q.id)
             ).all()
         )
-        scores_by_cid = {s.criterion_id: s.score for s in score_rows}
 
-        if price_criterion is not None and all(
-            mc.id in scores_by_cid for mc in manual_criteria
-        ):
-            weighted = (q.price_score / Decimal(10)) * Decimal(price_criterion.weight)
-            for mc in manual_criteria:
-                weighted += (Decimal(scores_by_cid[mc.id]) / Decimal(10)) * Decimal(
-                    mc.weight
-                )
-            q.weighted_total = round_money(weighted)
+        if panel_set:
+            non_conflicted_evals = {
+                eid
+                for eid in panel_set
+                if q.vendor_id not in conflicts_by_eval.get(eid, set())
+            }
+            scores_by_cid: dict[int, list[int]] = {}
+            for s in score_rows:
+                if s.scored_by in non_conflicted_evals:
+                    scores_by_cid.setdefault(s.criterion_id, []).append(s.score)
+
+            if price_criterion is not None and all(
+                bool(scores_by_cid.get(mc.id)) for mc in manual_criteria
+            ):
+                weighted = (q.price_score / Decimal(10)) * Decimal(price_criterion.weight)
+                for mc in manual_criteria:
+                    vals = scores_by_cid[mc.id]
+                    avg_score = round_money(
+                        Decimal(sum(vals)) / Decimal(len(vals))
+                    )
+                    weighted += (avg_score / Decimal(10)) * Decimal(mc.weight)
+                q.weighted_total = round_money(weighted)
+            else:
+                q.weighted_total = None
         else:
-            q.weighted_total = None
+            scores_by_cid_single = {s.criterion_id: s.score for s in score_rows}
+            if price_criterion is not None and all(
+                mc.id in scores_by_cid_single for mc in manual_criteria
+            ):
+                weighted = (q.price_score / Decimal(10)) * Decimal(price_criterion.weight)
+                for mc in manual_criteria:
+                    weighted += (
+                        Decimal(scores_by_cid_single[mc.id]) / Decimal(10)
+                    ) * Decimal(mc.weight)
+                q.weighted_total = round_money(weighted)
+            else:
+                q.weighted_total = None
 
 
+# ------------------------ Internal helper (_ensure_req_items) | Used by: _apply_quotation_items, create_quotation_draft, update_quotation_draft
 def _ensure_req_items(db: Session, req: Requirement) -> list[RequirementItem]:
     items = list(
         db.scalars(
@@ -272,6 +375,7 @@ def _ensure_req_items(db: Session, req: Requirement) -> list[RequirementItem]:
     return items
 
 
+# --------------------------- Internal helper (_apply_quotation_items) | Used by: create_quotation_draft, update_quotation_draft
 def _apply_quotation_items(
     db: Session,
     req: Requirement,
@@ -351,6 +455,7 @@ def _apply_quotation_items(
     db.flush()
 
 
+# ------------------------ Internal helper (_validate_deadline_for_valid_until) | Used by: create_quotation_draft, update_quotation_draft
 def _validate_deadline_for_valid_until(req: Requirement, valid_until: date) -> None:
     if req.quotation_deadline is not None:
         min_valid_until = req.quotation_deadline.date() + timedelta(days=30)
@@ -368,6 +473,7 @@ def _validate_deadline_for_valid_until(req: Requirement, valid_until: date) -> N
             )
 
 
+# ------------------------ Internal helper (_validate_quotation_terms) | Used by: create_quotation_draft, update_quotation_draft
 def _validate_quotation_terms(
     req: Requirement, quantity: int, valid_until: date
 ) -> None:
@@ -397,6 +503,7 @@ def _validate_quotation_terms(
         )
 
 
+# ------------------------ Internal helper (_require_vendor_context) | Used by: create_quotation_draft, revise_quotation, submit_quotation
 def _require_vendor_context(
     db: Session, vendor_user: User, *, require_owner: bool = False
 ) -> tuple[int, Vendor]:
@@ -415,6 +522,7 @@ def _require_vendor_context(
     return vendor_id, vendor
 
 
+# --------------------------------------------------------------- Used by routes: GET /api/v1/invitations (quotations.py) [READ]
 def list_vendor_invitations(db: Session, vendor_user: User) -> list[VendorInvitationOut]:
     vendor_id, _ = resolve_vendor_context(db, vendor_user)
     if not vendor_id:
@@ -455,6 +563,7 @@ def list_vendor_invitations(db: Session, vendor_user: User) -> list[VendorInvita
     ]
 
 
+# ---------------------------------- Used by routes: POST /api/v1/invitations/{invitation_id}/quotation (quotations.py) [CREATE]
 def create_quotation_draft(
     db: Session, vendor_user: User, invitation_id: int, payload: QuotationCreateRequest
 ) -> QuotationOut:
@@ -559,6 +668,7 @@ def create_quotation_draft(
     return _to_quotation_out(db, q)
 
 
+# ------------------------------------------------- Used by routes: GET /api/v1/quotations/{quotation_id} (quotations.py) [READ]
 def get_quotation(db: Session, viewer: User, quotation_id: int) -> QuotationOut:
     q = db.get(Quotation, quotation_id)
     if q is None:
@@ -581,6 +691,9 @@ def get_quotation(db: Session, viewer: User, quotation_id: int) -> QuotationOut:
             or q.status != QuotationStatus.SUBMITTED.value
         ):
             raise AppError(status_code=404, code="NOT_FOUND", message="Quotation not found.")
+    elif UserRole.EVALUATOR.value in viewer_roles:
+        _require_evaluator_quotation_access(db, viewer, q)
+        return _to_quotation_out(db, q, include_scores=True)
     elif viewer_roles <= {UserRole.APPROVER.value, UserRole.SENIOR_FINANCE_APPROVER.value}:
         purchase_stmt = select(Purchase.id).where(Purchase.quotation_id == q.id)
         if viewer.approval_limit is not None:
@@ -591,6 +704,7 @@ def get_quotation(db: Session, viewer: User, quotation_id: int) -> QuotationOut:
     return _to_quotation_out(db, q)
 
 
+# --------------------------------------------- Used by routes: PATCH /api/v1/quotations/{quotation_id} (quotations.py) [UPDATE]
 def update_quotation_draft(
     db: Session, vendor_user: User, quotation_id: int, payload: QuotationPatchRequest
 ) -> QuotationOut:
@@ -664,6 +778,7 @@ def update_quotation_draft(
     return _to_quotation_out(db, q)
 
 
+# ------------------------------------------- Used by routes: GET /api/v1/quotations/{quotation_id}/items (quotations.py) [READ]
 def list_quotation_items(
     db: Session, viewer: User, quotation_id: int
 ) -> list[QuotationItemOut]:
@@ -671,6 +786,7 @@ def list_quotation_items(
     return detail.items
 
 
+# ----------------------------------------- Used by routes: PUT /api/v1/quotations/{quotation_id}/items (quotations.py) [UPDATE]
 def replace_quotation_items(
     db: Session, vendor_user: User, quotation_id: int, payload: QuotationItemsReplaceRequest
 ) -> list[QuotationItemOut]:
@@ -683,6 +799,7 @@ def replace_quotation_items(
     return q.items
 
 
+# ----------------------------- Used by routes: PATCH /api/v1/quotations/{quotation_id}/items/{item_id} (quotations.py) [UPDATE]
 def update_quotation_item(
     db: Session,
     vendor_user: User,
@@ -763,6 +880,7 @@ def update_quotation_item(
     return next(i for i in _quotation_items_out(db, q.id) if i.id == qi.id)
 
 
+# ----------------------------------------- Used by routes: POST /api/v1/quotations/{quotation_id}/file (quotations.py) [CREATE]
 def upload_quotation_supporting_file(
     db: Session,
     vendor_user: User,
@@ -814,6 +932,7 @@ def upload_quotation_supporting_file(
         raise
 
 
+# ----------------------------------- Used by routes: GET /api/v1/quotations/{quotation_id}/file/download (quotations.py) [READ]
 def get_quotation_file_for_download(
     db: Session, viewer: User, quotation_id: int
 ) -> tuple[Quotation, bytes]:
@@ -837,6 +956,8 @@ def get_quotation_file_for_download(
             or q.status != QuotationStatus.SUBMITTED.value
         ):
             raise AppError(status_code=404, code="NOT_FOUND", message="Supporting file not found.")
+    elif UserRole.EVALUATOR.value in viewer_roles:
+        _require_evaluator_quotation_access(db, viewer, q)
     elif viewer_roles <= {UserRole.APPROVER.value, UserRole.SENIOR_FINANCE_APPROVER.value}:
         purchase_stmt = select(Purchase.id).where(Purchase.quotation_id == q.id)
         if viewer.approval_limit is not None:
@@ -848,6 +969,7 @@ def get_quotation_file_for_download(
     return q, content
 
 
+# --------------------------------------- Used by routes: POST /api/v1/quotations/{quotation_id}/submit (quotations.py) [ACTION]
 def submit_quotation(
     db: Session, vendor_user: User, quotation_id: int
 ) -> QuotationOut:
@@ -907,6 +1029,7 @@ def submit_quotation(
     return _to_quotation_out(db, q)
 
 
+# --------------------------------------- Used by routes: POST /api/v1/quotations/{quotation_id}/revise (quotations.py) [CREATE]
 def revise_quotation(
     db: Session,
     vendor_user: User,
@@ -1013,6 +1136,7 @@ def revise_quotation(
     return _to_quotation_out(db, new_q)
 
 
+# ---------------------------------------- Used by routes: GET /api/v1/quotations/{quotation_id}/versions (quotations.py) [READ]
 def list_quotation_versions(
     db: Session, viewer: User, quotation_id: int
 ) -> list[QuotationVersion]:
@@ -1026,6 +1150,7 @@ def list_quotation_versions(
     )
 
 
+# -------------------------------- Used by routes: GET /api/v1/quotations/{quotation_id}/versions/compare (quotations.py) [READ]
 def compare_quotation_versions(
     db: Session, viewer: User, quotation_id: int, from_version: int, to_version: int
 ) -> VersionCompareOut:
@@ -1064,6 +1189,7 @@ def compare_quotation_versions(
     )
 
 
+# ---------------------------------- Used by routes: GET /api/v1/requirements/{requirement_id}/quotations (quotations.py) [READ]
 def list_requirement_quotations(
     db: Session, viewer: User, requirement_id: int
 ) -> RequirementQuotationsResponse:
@@ -1073,7 +1199,49 @@ def list_requirement_quotations(
 
     viewer_roles = get_user_role_names(db, viewer)
     is_auditor = UserRole.AUDITOR.value in viewer_roles
-    if not is_auditor and req.created_by != viewer.id:
+    is_owner = req.created_by == viewer.id
+    is_evaluator = UserRole.EVALUATOR.value in viewer_roles and not is_owner and not is_auditor
+
+    if is_evaluator:
+        assigned = db.scalar(
+            select(RequirementEvaluator.id).where(
+                RequirementEvaluator.requirement_id == req.id,
+                RequirementEvaluator.evaluator_id == viewer.id,
+            )
+        )
+        if assigned is None:
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="You are not assigned to the evaluation panel for this requirement.",
+            )
+        if req.status not in OPEN_AFTER_CLOSE_STATUSES:
+            return RequirementQuotationsResponse(sealed=True, submissions=[], quotations=[])
+        has_declared, conflicted_vendors = get_evaluator_conflicts(db, req.id, viewer.id)
+        if not has_declared:
+            raise AppError(
+                status_code=403,
+                code="DECLARATION_REQUIRED",
+                message="Submit a conflict-of-interest declaration before viewing quotations.",
+            )
+        quotes = list(
+            db.scalars(
+                select(Quotation)
+                .where(
+                    Quotation.requirement_id == req.id,
+                    Quotation.status == QuotationStatus.SUBMITTED.value,
+                )
+                .order_by(Quotation.submitted_at.asc(), Quotation.id.asc())
+            ).all()
+        )
+        visible_quotes = [q for q in quotes if q.vendor_id not in conflicted_vendors]
+        return RequirementQuotationsResponse(
+            sealed=False,
+            submissions=[],
+            quotations=[_to_quotation_out(db, q, include_scores=True) for q in visible_quotes],
+        )
+
+    if not is_auditor and not is_owner:
         raise AppError(
             status_code=403,
             code="FORBIDDEN",
@@ -1139,6 +1307,7 @@ def list_requirement_quotations(
     return RequirementQuotationsResponse(sealed=False, submissions=[], quotations=[])
 
 
+# ------------------------- Used by routes: POST /api/v1/requirements/{requirement_id}/close-quotations (quotations.py) [ACTION]
 def close_quotations(
     db: Session, officer: User, requirement_id: int
 ) -> RequirementDetailOut:
@@ -1162,12 +1331,6 @@ def close_quotations(
         )
 
     now = now_utc()
-    if req.quotation_deadline is None or now < req.quotation_deadline:
-        raise AppError(
-            status_code=409,
-            code="INVALID_TRANSITION",
-            message="Cannot close quotations before the quotation deadline.",
-        )
 
     submitted_count = db.scalar(
         select(func.count())
@@ -1188,6 +1351,23 @@ def close_quotations(
     req.status = target_status
     req.closed_at = now
     recalculate_requirement_scores(db, req.id)
+    panel_ids = list(
+        db.scalars(
+            select(RequirementEvaluator.evaluator_id).where(
+                RequirementEvaluator.requirement_id == req.id
+            )
+        ).all()
+    )
+    if panel_ids:
+        notify_users(
+            db,
+            user_ids=panel_ids,
+            event_type="EVALUATION_OPEN",
+            title="Evaluation open",
+            message=f"Quotations closed for '{req.title}'. Submit your conflict declaration and scores.",
+            entity_type="REQUIREMENT",
+            entity_id=req.id,
+        )
     write_audit(
         db,
         actor_id=officer.id,

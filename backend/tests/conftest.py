@@ -44,7 +44,7 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_test_schema() -> Generator[None, None, None]:
+def setup_test_schema() -> Generator[None]:
     Base.metadata.drop_all(bind=test_engine)
     Base.metadata.create_all(bind=test_engine)
     yield
@@ -66,7 +66,7 @@ def disable_rate_limiter_in_tests(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def reset_database() -> Generator[None, None, None]:
+def reset_database() -> Generator[None]:
     yield
     with test_engine.begin() as conn:
         # Break circular / self-referential FKs before deleting rows
@@ -85,7 +85,7 @@ def reset_database() -> Generator[None, None, None]:
 
 
 @pytest.fixture()
-def db() -> Generator[Session, None, None]:
+def db() -> Generator[Session]:
     session = TestingSessionLocal()
     ensure_rbac_seeded(session)
     session.commit()
@@ -96,8 +96,8 @@ def db() -> Generator[Session, None, None]:
 
 
 @pytest.fixture()
-def client(db: Session) -> Generator[TestClient, None, None]:
-    def override_get_db() -> Generator[Session, None, None]:
+def client(db: Session) -> Generator[TestClient]:
+    def override_get_db() -> Generator[Session]:
         try:
             yield db
         except Exception:

@@ -27,6 +27,7 @@ from app.services import requirement_service
 router = APIRouter(tags=["Requirements"])
 
 
+# ------------------------ [READ] Route: GET /api/v1/categories | Service: requirement_service.list_categories | Schemas: CategoryOut
 @router.get("/categories", response_model=list[CategoryOut])
 def list_categories(
     include_inactive: bool = Query(default=False),
@@ -38,6 +39,7 @@ def list_categories(
     return [CategoryOut.model_validate(c) for c in cats]
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/categories | Service: requirement_service.create_category | Schemas: CategoryCreateRequest, CategoryOut
 @router.post(
     "/categories",
     response_model=CategoryOut,
@@ -52,6 +54,7 @@ def create_category(
     return CategoryOut.model_validate(cat)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/requirements | Service: requirement_service.create_requirement | Schemas: RequirementCreateRequest, RequirementDetailOut
 @router.post(
     "/requirements",
     response_model=RequirementDetailOut,
@@ -65,6 +68,7 @@ def create_requirement(
     return requirement_service.create_requirement(db, current_user, payload)
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements | Service: requirement_service.list_requirements | Schemas: PaginatedRequirementsOut
 @router.get("/requirements", response_model=PaginatedRequirementsOut)
 def list_requirements(
     status_filter: RequirementStatus | None = Query(default=None, alias="status"),
@@ -93,6 +97,7 @@ def list_requirements(
     return PaginatedRequirementsOut(**result)
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id} | Service: requirement_service.get_requirement_detail | Schemas: RequirementDetailOut
 @router.get("/requirements/{requirement_id}", response_model=RequirementDetailOut)
 def get_requirement(
     requirement_id: int,
@@ -112,6 +117,7 @@ def get_requirement(
     return requirement_service.get_requirement_detail(db, current_user, requirement_id)
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/requirements/{requirement_id} | Service: requirement_service.update_requirement_draft | Schemas: RequirementDetailOut, RequirementPatchRequest
 @router.patch("/requirements/{requirement_id}", response_model=RequirementDetailOut)
 def update_requirement(
     requirement_id: int,
@@ -124,6 +130,7 @@ def update_requirement(
     )
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id}/items | Service: requirement_service.list_requirement_items | Schemas: RequirementItemOut
 @router.get("/requirements/{requirement_id}/items", response_model=list[RequirementItemOut])
 def list_requirement_items(
     requirement_id: int,
@@ -143,6 +150,7 @@ def list_requirement_items(
     return requirement_service.list_requirement_items(db, current_user, requirement_id)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/requirements/{requirement_id}/items | Service: requirement_service.add_requirement_item | Schemas: RequirementItemInput, RequirementItemOut
 @router.post(
     "/requirements/{requirement_id}/items",
     response_model=RequirementItemOut,
@@ -157,6 +165,7 @@ def add_requirement_item(
     return requirement_service.add_requirement_item(db, current_user, requirement_id, payload)
 
 
+# ------------------------ [UPDATE] Route: PATCH /api/v1/requirements/{requirement_id}/items/{item_id} | Service: requirement_service.update_requirement_item | Schemas: RequirementItemOut, RequirementItemPatchRequest
 @router.patch(
     "/requirements/{requirement_id}/items/{item_id}",
     response_model=RequirementItemOut,
@@ -173,6 +182,7 @@ def update_requirement_item(
     )
 
 
+# ------------------------ [DELETE] Route: DELETE /api/v1/requirements/{requirement_id}/items/{item_id} | Service: requirement_service.delete_requirement_item
 @router.delete(
     "/requirements/{requirement_id}/items/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -187,6 +197,7 @@ def delete_requirement_item(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id}/versions | Service: requirement_service.list_requirement_versions | Schemas: RequirementVersionOut
 @router.get(
     "/requirements/{requirement_id}/versions",
     response_model=list[RequirementVersionOut],
@@ -210,6 +221,7 @@ def list_requirement_versions(
     return [RequirementVersionOut.model_validate(v) for v in versions]
 
 
+# ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id}/versions/compare | Service: requirement_service.compare_requirement_versions | Schemas: VersionCompareOut
 @router.get(
     "/requirements/{requirement_id}/versions/compare",
     response_model=VersionCompareOut,
@@ -236,6 +248,7 @@ def compare_requirement_versions(
     )
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/requirements/{requirement_id}/invitations | Service: requirement_service.invite_vendor | Schemas: InvitationCreateRequest, InvitationOut
 @router.post(
     "/requirements/{requirement_id}/invitations",
     response_model=InvitationOut,
@@ -252,6 +265,7 @@ def invite_vendor(
     )
 
 
+# ------------------------ [DELETE] Route: DELETE /api/v1/requirements/{requirement_id}/invitations/{invitation_id} | Service: requirement_service.remove_invitation
 @router.delete(
     "/requirements/{requirement_id}/invitations/{invitation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -265,6 +279,7 @@ def remove_invitation(
     requirement_service.remove_invitation(db, current_user, requirement_id, invitation_id)
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/requirements/{requirement_id}/publish | Service: requirement_service.publish_requirement | Schemas: RequirementDetailOut
 @router.post("/requirements/{requirement_id}/publish", response_model=RequirementDetailOut)
 def publish_requirement(
     requirement_id: int,
@@ -274,6 +289,7 @@ def publish_requirement(
     return requirement_service.publish_requirement(db, current_user, requirement_id)
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/requirements/{requirement_id}/cancel | Service: requirement_service.cancel_requirement | Schemas: RequirementCancelRequest, RequirementDetailOut
 @router.post("/requirements/{requirement_id}/cancel", response_model=RequirementDetailOut)
 def cancel_requirement(
     requirement_id: int,

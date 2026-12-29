@@ -1,10 +1,12 @@
 from typing import Any
 
-from app.core.request_context import get_request_context
-from app.dbmodel.models import AuditLog
 from sqlalchemy.orm import Session
 
+from app.core.request_context import get_request_context
+from app.dbmodel.models import AuditLog
 
+
+# ------------------------ Service helper | Used by: services/admin_service.py, services/auth_service.py, services/compliance_service.py
 def write_audit(
     db: Session,
     *,

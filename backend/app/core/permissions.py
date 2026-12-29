@@ -1,5 +1,8 @@
 from collections.abc import Callable
 
+from fastapi import Depends, Request
+from sqlalchemy.orm import Session
+
 from app.core.dependencies import get_current_user
 from app.core.exceptions import AppError
 from app.core.rbac import get_user_permissions, get_user_role_names
@@ -7,10 +10,9 @@ from app.core.request_context import get_request_context
 from app.database import get_db
 from app.dbmodel.enums import UserRole
 from app.dbmodel.models import AuditLog, User
-from fastapi import Depends, Request
-from sqlalchemy.orm import Session
 
 
+# ------------------------ Core (Writes AUDIT entry when role/permission guard fails) || Used by: permissions.py:require_permissions, permissions.py:require_roles
 def _log_permission_denied(
     db: Session,
     request: Request,
@@ -41,6 +43,7 @@ def _log_permission_denied(
     db.commit()
 
 
+# ------------------------ Core (FastAPI role-guard dependency for endpoints) || Used by: routes/admin.py, routes/purchases.py, routes/quotations.py, routes/requirements.py (+more)
 def require_roles(*allowed_roles: UserRole | str) -> Callable[..., User]:
     allowed = {r.value if isinstance(r, UserRole) else r for r in allowed_roles}
 
@@ -64,6 +67,7 @@ def require_roles(*allowed_roles: UserRole | str) -> Callable[..., User]:
     return role_dependency
 
 
+# ----------------------------------------- Core (FastAPI fine-grained permission-guard dependency) || Used by: routes/vendors.py
 def require_permissions(*required_perms: str) -> Callable[..., User]:
     needed = set(required_perms)
 
@@ -87,5 +91,6 @@ def require_permissions(*required_perms: str) -> Callable[..., User]:
     return perm_dependency
 
 
+# ----------------------------- Core (Raises 403 Separation-of-Duties violation error) || Used by: services/compliance_service.py
 def raise_sod_error(message: str) -> None:
     raise AppError(status_code=403, code="SEPARATION_OF_DUTY", message=message)

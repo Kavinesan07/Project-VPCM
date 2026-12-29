@@ -5,6 +5,7 @@ import {
   downloadDocumentFile,
   validateAllowedUploadFile,
 } from "../api";
+import PageAlert from "../components/PageAlert";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 
@@ -45,6 +46,22 @@ export default function VendorOnboarding() {
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingType, setUploadingType] = useState("");
+  const [tab, setTab] = useState("PROFILE"); // PROFILE | TEAM | CHANGES | SCORECARD
+  const [members, setMembers] = useState([]);
+  const [inviteForm, setInviteForm] = useState({ email: "", full_name: "", member_role: "STAFF" });
+  const [changeRequests, setChangeRequests] = useState([]);
+  const [crForm, setCrForm] = useState({
+    request_type: "PROFILE",
+    contact_name: "",
+    business_email: "",
+    phone: "",
+    address_line: "",
+    city: "",
+    bank_name: "",
+    bank_account_number: "",
+    reason: "",
+  });
+  const [scorecard, setScorecard] = useState(null);
 
   const syncFromVendor = (data) => {
     setVendor(data);
@@ -274,6 +291,96 @@ export default function VendorOnboarding() {
     }
   };
 
+  const loadPhase2Data = useCallback(async (vendorId) => {
+    try {
+      const mRes = await apiRequest("/vendors/me/members");
+      setMembers(Array.isArray(mRes) ? mRes : []);
+    } catch {
+      setMembers([]);
+    }
+    try {
+      const crRes = await apiRequest("/vendors/change-requests");
+      setChangeRequests(Array.isArray(crRes) ? crRes : []);
+    } catch {
+      setChangeRequests([]);
+    }
+    if (vendorId) {
+      try {
+        const scRes = await apiRequest(`/vendors/${vendorId}/scorecard`);
+        setScorecard(scRes && typeof scRes.orders_12m === "number" ? scRes : null);
+      } catch {
+        setScorecard(null);
+      }
+    }
+  }, []);
+
+  const handleInviteMember = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+    try {
+      const res = await apiRequest("/vendors/me/members", {
+        method: "POST",
+        body: JSON.stringify(inviteForm),
+      });
+      setInviteForm({ email: "", full_name: "", member_role: "STAFF" });
+      setSuccess(
+        `Member invite created for ${res.email}${res.invite_token ? ` (token: ${res.invite_token})` : ""}.`
+      );
+      await loadPhase2Data(vendor?.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to invite member.");
+    }
+  };
+
+  const handleRemoveMember = async (memberId) => {
+    setError("");
+    setSuccess("");
+    try {
+      await apiRequest(`/vendors/me/members/${memberId}`, { method: "DELETE" });
+      setSuccess("Team member removed.");
+      await loadPhase2Data(vendor?.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to remove member.");
+    }
+  };
+
+  const handleSubmitChangeRequest = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+    try {
+      const payload = { change_type: crForm.request_type };
+      if (crForm.request_type === "PROFILE") {
+        if (crForm.contact_name.trim()) payload.contact_name = crForm.contact_name.trim();
+        if (crForm.business_email.trim()) payload.business_email = crForm.business_email.trim();
+        if (crForm.phone.trim()) payload.phone = crForm.phone.trim();
+        if (crForm.address_line.trim()) payload.address_line = crForm.address_line.trim();
+        if (crForm.city.trim()) payload.city = crForm.city.trim();
+      } else {
+        if (crForm.bank_name.trim()) payload.bank_name = crForm.bank_name.trim();
+        if (crForm.bank_account_number.trim()) {
+          payload.bank_account_number = crForm.bank_account_number.trim();
+        }
+        const bpDoc = docsByType?.BANK_PROOF;
+        if (bpDoc?.id) payload.bank_proof_document_id = bpDoc.id;
+      }
+      await apiRequest("/vendors/me/change-requests", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setCrForm((prev) => ({ ...prev, reason: "", bank_account_number: "" }));
+      setSuccess("Change request submitted for verification.");
+      await loadPhase2Data(vendor?.id);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.details?.[0]?.message || err.message
+          : "Failed to submit change request."
+      );
+    }
+  };
+
   const docsByType = {};
   for (const doc of vendor?.documents || []) {
     docsByType[doc.document_type] = doc;
@@ -307,15 +414,269 @@ export default function VendorOnboarding() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={loadProfile}
-                className="btn btn-outline-secondary btn-sm rounded-pill px-3"
-              >
-                <i className="bi bi-arrow-clockwise me-1"></i>
-                Reload
-              </button>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                {[
+                  { id: "PROFILE", label: "Profile & Docs" },
+                  { id: "TEAM", label: "Team Members" },
+                  { id: "CHANGES", label: "Change Requests" },
+                  { id: "SCORECARD", label: "Scorecard" },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      if (item.id !== "PROFILE") loadPhase2Data(vendor?.id);
+                    }}
+                    className={`btn btn-sm rounded-pill px-3 ${
+                      tab === item.id ? "accent-btn" : "btn-outline-secondary"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={loadProfile}
+                  className="btn btn-outline-secondary btn-sm rounded-pill px-3"
+                >
+                  <i className="bi bi-arrow-clockwise me-1"></i>
+                  Reload
+                </button>
+              </div>
             </div>
+
+            {tab === "TEAM" && (
+              <div className="row g-4 mb-4">
+                <div className="col-lg-5">
+                  <form onSubmit={handleInviteMember} className="surface-card rounded-4 p-4">
+                    <h5 className="fw-bold text-accent mb-3">Invite Vendor Team Member</h5>
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold">Full Name</label>
+                      <input
+                        className="form-control"
+                        value={inviteForm.full_name}
+                        onChange={(e) => setInviteForm({ ...inviteForm, full_name: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold">Email</label>
+                      <input
+                        type="email"
+                        className="form-control"
+                        value={inviteForm.email}
+                        onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold">Member Role</label>
+                      <select
+                        className="form-select"
+                        value={inviteForm.member_role}
+                        onChange={(e) => setInviteForm({ ...inviteForm, member_role: e.target.value })}
+                      >
+                        <option value="STAFF">STAFF</option>
+                        <option value="OWNER">OWNER</option>
+                      </select>
+                    </div>
+                    <button type="submit" className="btn accent-btn rounded-pill px-4">
+                      Send Invite
+                    </button>
+                  </form>
+                </div>
+                <div className="col-lg-7">
+                  <div className="surface-card rounded-4 p-4">
+                    <h5 className="fw-bold text-accent mb-3">Active Team Members ({members.length})</h5>
+                    {members.length === 0 ? (
+                      <p className="text-secondary small mb-0">No vendor members recorded yet.</p>
+                    ) : (
+                      <div className="d-flex flex-column gap-2">
+                        {members.map((m) => (
+                          <div
+                            key={m.id}
+                            className="p-3 rounded-3 bg-app border border-secondary-subtle d-flex justify-content-between align-items-center"
+                          >
+                            <div>
+                              <div className="fw-semibold">{m.full_name || m.email}</div>
+                              <div className="small text-secondary">
+                                {m.email} · <span className="text-accent">{m.member_role}</span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMember(m.id)}
+                              className="btn btn-sm btn-outline-danger rounded-pill"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "CHANGES" && (
+              <div className="row g-4 mb-4">
+                <div className="col-lg-5">
+                  <form onSubmit={handleSubmitChangeRequest} className="surface-card rounded-4 p-4">
+                    <h5 className="fw-bold text-accent mb-3">Request Profile / Bank Change</h5>
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold">Request Type</label>
+                      <select
+                        className="form-select"
+                        value={crForm.request_type}
+                        onChange={(e) => setCrForm({ ...crForm, request_type: e.target.value })}
+                      >
+                        <option value="PROFILE">PROFILE</option>
+                        <option value="BANK">BANK</option>
+                      </select>
+                    </div>
+                    {crForm.request_type === "PROFILE" ? (
+                      <>
+                        <div className="mb-2">
+                          <label className="form-label small">New Contact Name</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.contact_name}
+                            onChange={(e) => setCrForm({ ...crForm, contact_name: e.target.value })}
+                          />
+                        </div>
+                        <div className="mb-2">
+                          <label className="form-label small">New Business Email</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.business_email}
+                            onChange={(e) => setCrForm({ ...crForm, business_email: e.target.value })}
+                          />
+                        </div>
+                        <div className="mb-2">
+                          <label className="form-label small">New Phone</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.phone}
+                            onChange={(e) => setCrForm({ ...crForm, phone: e.target.value })}
+                          />
+                        </div>
+                        <div className="mb-2">
+                          <label className="form-label small">New City</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.city}
+                            onChange={(e) => setCrForm({ ...crForm, city: e.target.value })}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="mb-2">
+                          <label className="form-label small">New Bank Name</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.bank_name}
+                            onChange={(e) => setCrForm({ ...crForm, bank_name: e.target.value })}
+                          />
+                        </div>
+                        <div className="mb-2">
+                          <label className="form-label small">New Bank Account Number</label>
+                          <input
+                            className="form-control form-control-sm"
+                            value={crForm.bank_account_number}
+                            onChange={(e) =>
+                              setCrForm({ ...crForm, bank_account_number: e.target.value })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
+                    <div className="mb-3">
+                      <label className="form-label small fw-semibold">Reason (min 10 chars)</label>
+                      <textarea
+                        rows={2}
+                        className="form-control"
+                        value={crForm.reason}
+                        onChange={(e) => setCrForm({ ...crForm, reason: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <button type="submit" className="btn accent-btn rounded-pill px-4">
+                      Submit Change Request
+                    </button>
+                  </form>
+                </div>
+                <div className="col-lg-7">
+                  <div className="surface-card rounded-4 p-4">
+                    <h5 className="fw-bold text-accent mb-3">Change Request History ({changeRequests.length})</h5>
+                    {changeRequests.length === 0 ? (
+                      <p className="text-secondary small mb-0">No change requests submitted yet.</p>
+                    ) : (
+                      <div className="d-flex flex-column gap-2">
+                        {changeRequests.map((cr) => (
+                          <div key={cr.id} className="p-3 rounded-3 bg-app border border-secondary-subtle small">
+                            <div className="d-flex justify-content-between align-items-center mb-2">
+                              <strong>
+                                #{cr.id} · {cr.change_type || cr.request_type}
+                              </strong>
+                              <StatusBadge status={cr.status} />
+                            </div>
+                            <div className="row g-2">
+                              <div className="col-sm-6 text-secondary">
+                                Old: <code>{JSON.stringify(cr.previous_snapshot || cr.old_values)}</code>
+                              </div>
+                              <div className="col-sm-6 text-info">
+                                New: <code>{JSON.stringify(cr.payload || cr.new_values)}</code>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "SCORECARD" && (
+              <div className="surface-card rounded-4 p-4 mb-4">
+                <h5 className="fw-bold text-accent mb-3">12-Month Performance Scorecard</h5>
+                {!scorecard ? (
+                  <p className="text-secondary small mb-0">No closed PO scorecard metrics available yet.</p>
+                ) : (
+                  <div className="row g-3">
+                    <div className="col-md-3">
+                      <div className="p-3 rounded-3 bg-app border border-secondary-subtle">
+                        <div className="small text-secondary">POs Closed (12m)</div>
+                        <div className="fs-4 fw-bold text-accent">{scorecard.orders_12m}</div>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="p-3 rounded-3 bg-app border border-secondary-subtle">
+                        <div className="small text-secondary">On-Time %</div>
+                        <div className="fs-4 fw-bold">{scorecard.on_time_pct ?? "—"}%</div>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="p-3 rounded-3 bg-app border border-secondary-subtle">
+                        <div className="small text-secondary">Avg Quality %</div>
+                        <div className="fs-4 fw-bold">{scorecard.avg_quality_pct ?? "—"}%</div>
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <div className="p-3 rounded-3 bg-app border border-secondary-subtle">
+                        <div className="small text-secondary">Avg Officer Rating</div>
+                        <div className="fs-4 fw-bold">{scorecard.avg_rating ?? "—"} / 5</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "PROFILE" && (<>
 
             {vendor.review_comment && (
               <div className="alert alert-warning mb-4">
@@ -336,8 +697,12 @@ export default function VendorOnboarding() {
               </div>
             )}
 
-            {error && <div className="alert alert-danger mb-4">{error}</div>}
-            {success && <div className="alert alert-success mb-4">{success}</div>}
+            <PageAlert
+              error={error}
+              success={success}
+              onDismissError={() => setError("")}
+              onDismissSuccess={() => setSuccess("")}
+            />
 
             <form onSubmit={handleSaveDraft}>
               {/* Company Details */}
@@ -620,6 +985,7 @@ export default function VendorOnboarding() {
                 })}
               </div>
             </div>
+            </>)}
           </>
         )}
       </div>

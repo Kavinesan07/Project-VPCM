@@ -12,6 +12,7 @@ from app.schemas.common import (
 )
 
 
+# --------------------------------------------------------------------------------------- Routes: GET /api/v1/invitations [READ]
 class VendorInvitationOut(BaseModel):
     invitation_id: int
     requirement_id: int
@@ -27,6 +28,7 @@ class VendorInvitationOut(BaseModel):
     quotation_status: str | None = None
 
 
+# ------------------------ Routes (via QuotationItemsReplaceRequest, QuotationCreateRequest): PUT /api/v1/quotations/{quotation_id}/items [UPDATE]; POST /api/v1/invitations/{invitation_id}/quotation [CREATE]; PATCH /api/v1/quotations/{quotation_id} [UPDATE]
 class QuotationItemInput(StrictRequestModel):
     requirement_item_id: int
     unit_price: Decimal
@@ -40,6 +42,7 @@ class QuotationItemInput(StrictRequestModel):
         return checked
 
 
+# ----------------------------------------------------------------- Routes: PUT /api/v1/quotations/{quotation_id}/items [UPDATE]
 class QuotationItemsReplaceRequest(StrictRequestModel):
     items: list[QuotationItemInput] = Field(..., min_length=1, max_length=20)
     change_reason: str | None = None
@@ -50,6 +53,7 @@ class QuotationItemsReplaceRequest(StrictRequestModel):
         return strip_and_check_len(v, "change_reason", 3, 200)
 
 
+# ----------------------------------------------------- Routes: PATCH /api/v1/quotations/{quotation_id}/items/{item_id} [UPDATE]
 class QuotationItemPatchRequest(StrictRequestModel):
     unit_price: Decimal | None = None
     quantity: int | None = Field(default=None, ge=1, le=100000)
@@ -66,13 +70,14 @@ class QuotationItemPatchRequest(StrictRequestModel):
         return strip_and_check_len(v, "change_reason", 3, 200)
 
     @model_validator(mode="after")
-    def require_field(self) -> "QuotationItemPatchRequest":
+    def require_field(self) -> QuotationItemPatchRequest:
         editable = self.model_fields_set - {"change_reason"}
         if not editable:
             raise ValueError("Provide unit_price or quantity.")
         return self
 
 
+# ------------------------ Routes: GET /api/v1/quotations/{quotation_id}/items [READ]; PUT /api/v1/quotations/{quotation_id}/items [UPDATE]; PATCH /api/v1/quotations/{quotation_id}/items/{item_id} [UPDATE]
 class QuotationItemOut(ORMResponseModel):
     id: int
     quotation_id: int
@@ -84,6 +89,7 @@ class QuotationItemOut(ORMResponseModel):
     line_total: Decimal
 
 
+# --------------------------------------------------------------- Routes: POST /api/v1/quotations/{quotation_id}/revise [CREATE]
 class QuotationReviseRequest(StrictRequestModel):
     change_reason: str | None = None
 
@@ -93,6 +99,7 @@ class QuotationReviseRequest(StrictRequestModel):
         return strip_and_check_len(v, "change_reason", 3, 200)
 
 
+# ---------------------------------------------------------------- Routes: GET /api/v1/quotations/{quotation_id}/versions [READ]
 class QuotationVersionOut(ORMResponseModel):
     id: int
     quotation_id: int
@@ -103,6 +110,7 @@ class QuotationVersionOut(ORMResponseModel):
     created_at: datetime
 
 
+# ---------------------------------------------------------- Routes: POST /api/v1/invitations/{invitation_id}/quotation [CREATE]
 class QuotationCreateRequest(StrictRequestModel):
     unit_price: Decimal | None = None
     quantity: int | None = Field(default=None, ge=1, le=100000)
@@ -124,12 +132,13 @@ class QuotationCreateRequest(StrictRequestModel):
         return cleaned
 
     @model_validator(mode="after")
-    def require_pricing(self) -> "QuotationCreateRequest":
+    def require_pricing(self) -> QuotationCreateRequest:
         if self.items is None and (self.unit_price is None or self.quantity is None):
             raise ValueError("Provide either line items or unit_price and quantity.")
         return self
 
 
+# --------------------------------------------------------------------- Routes: PATCH /api/v1/quotations/{quotation_id} [UPDATE]
 class QuotationPatchRequest(StrictRequestModel):
     unit_price: Decimal | None = None
     quantity: int | None = Field(default=None, ge=1, le=100000)
@@ -155,13 +164,14 @@ class QuotationPatchRequest(StrictRequestModel):
         return strip_and_check_len(v, "technical_response", 30, 3000)
 
     @model_validator(mode="after")
-    def require_at_least_one_field(self) -> "QuotationPatchRequest":
+    def require_at_least_one_field(self) -> QuotationPatchRequest:
         editable = self.model_fields_set - {"change_reason"}
         if not editable:
             raise ValueError("At least one field must be provided.")
         return self
 
 
+# ------------------------ Routes (via QuotationOut): PUT /api/v1/requirements/{requirement_id}/quotations/{quotation_id}/scores [UPDATE]; POST /api/v1/invitations/{invitation_id}/quotation [CREATE]; GET /api/v1/quotations/{quotation_id} [READ]; +4 more
 class QuotationScoreOut(ORMResponseModel):
     id: int
     criterion_id: int
@@ -173,6 +183,7 @@ class QuotationScoreOut(ORMResponseModel):
     updated_at: datetime
 
 
+# ------------------------ Routes: PUT /api/v1/requirements/{requirement_id}/quotations/{quotation_id}/scores [UPDATE]; POST /api/v1/invitations/{invitation_id}/quotation [CREATE]; GET /api/v1/quotations/{quotation_id} [READ]; +4 more
 class QuotationOut(ORMResponseModel):
     id: int
     invitation_id: int
@@ -199,6 +210,7 @@ class QuotationOut(ORMResponseModel):
     updated_at: datetime
 
 
+# ------------------------ Routes (via RequirementQuotationsResponse): GET /api/v1/requirements/{requirement_id}/quotations [READ]
 class SealedSubmissionStatusOut(BaseModel):
     invitation_id: int
     vendor_id: int
@@ -207,6 +219,7 @@ class SealedSubmissionStatusOut(BaseModel):
     submitted_at: datetime | None = None
 
 
+# ---------------------------------------------------------- Routes: GET /api/v1/requirements/{requirement_id}/quotations [READ]
 class RequirementQuotationsResponse(BaseModel):
     sealed: bool
     submissions: list[SealedSubmissionStatusOut] = Field(default_factory=list)

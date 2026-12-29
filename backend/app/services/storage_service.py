@@ -5,11 +5,13 @@ from uuid import uuid4
 import cloudinary
 import cloudinary.uploader
 import httpx
+
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.jurisdiction import ALLOWED_DOCUMENT_TYPES, MAX_DOCUMENT_BYTES
 
 
+# ------------------------------------------ Service helper | Used by: services/quotation_service.py, services/vendor_service.py
 def validate_upload_file(original_filename: str, content: bytes) -> tuple[str, str]:
     ext = Path(original_filename or "").suffix.lower()
     if ext not in ALLOWED_DOCUMENT_TYPES:
@@ -40,6 +42,7 @@ def validate_upload_file(original_filename: str, content: bytes) -> tuple[str, s
     return ext, content_type
 
 
+# ------------------------------------------------------------- Internal helper (_configure_cloudinary) | Used by: save_document
 def _configure_cloudinary() -> None:
     cloudinary.config(
         cloud_name=settings.CLOUDINARY_CLOUD_NAME.strip(),
@@ -49,6 +52,7 @@ def _configure_cloudinary() -> None:
     )
 
 
+# ------------------------------------------ Service helper | Used by: services/quotation_service.py, services/vendor_service.py
 def save_document(ext: str, content: bytes, subfolder: str = "vendors") -> str:
     """Uploads to Cloudinary when configured; otherwise stores in private UPLOAD_DIR."""
     unique_id = uuid4().hex
@@ -82,8 +86,9 @@ def save_document(ext: str, content: bytes, subfolder: str = "vendors") -> str:
     return stored_filename
 
 
+# ------------------------------------------ Service helper | Used by: services/quotation_service.py, services/vendor_service.py
 def read_document_bytes(stored_ref: str) -> bytes:
-    if stored_ref.startswith("https://") or stored_ref.startswith("http://"):
+    if stored_ref.startswith(("https://", "http://")):
         try:
             response = httpx.get(stored_ref, timeout=20.0)
             if response.status_code != 200:
@@ -106,8 +111,9 @@ def read_document_bytes(stored_ref: str) -> bytes:
     return file_path.read_bytes()
 
 
+# ------------------------------------------ Service helper | Used by: services/quotation_service.py, services/vendor_service.py
 def delete_document_best_effort(stored_ref: str) -> None:
-    if stored_ref.startswith("https://") or stored_ref.startswith("http://"):
+    if stored_ref.startswith(("https://", "http://")):
         return
     file_path = Path(settings.UPLOAD_DIR) / stored_ref
     if file_path.exists():

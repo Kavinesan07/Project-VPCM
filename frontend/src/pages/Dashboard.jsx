@@ -12,13 +12,23 @@ const ROLE_SUMMARIES = {
     ctaPath: "/vendor/onboarding",
   },
   VERIFICATION_OFFICER: {
-    subtitle: "Review submitted vendor profiles, verify documents, and issue approval decisions.",
+    subtitle: "Review submitted vendor profiles, verify documents, and submit compliance recommendations.",
     ctaLabel: "Open Verification Queue",
     ctaPath: "/verification",
   },
+  COMPLIANCE_MANAGER: {
+    subtitle: "Issue final onboarding decisions, manage suspensions/reinstatements, and approve bank changes.",
+    ctaLabel: "Open Compliance Queue",
+    ctaPath: "/verification",
+  },
   PROCUREMENT_OFFICER: {
-    subtitle: "Publish purchase requirements, invite approved vendors, and evaluate quotations.",
+    subtitle: "Publish purchase requirements, assign evaluation panels, invite active vendors, and issue POs.",
     ctaLabel: "Manage Requirements",
+    ctaPath: "/requirements",
+  },
+  EVALUATOR: {
+    subtitle: "File conflict declarations and score assigned quotations independently on weighted criteria.",
+    ctaLabel: "Open Requirements",
     ctaPath: "/requirements",
   },
   APPROVER: {
@@ -26,8 +36,23 @@ const ROLE_SUMMARIES = {
     ctaLabel: "Open Approval Queue",
     ctaPath: "/approvals",
   },
+  SENIOR_FINANCE_APPROVER: {
+    subtitle: "Co-approve high-value procurement bands and audit unmasked vendor bank details when needed.",
+    ctaLabel: "Open Approval Queue",
+    ctaPath: "/approvals",
+  },
+  RECEIVING_OFFICER: {
+    subtitle: "Record physical goods receipts with tolerance validation, upload evidence, and flag discrepancies.",
+    ctaLabel: "Open Purchase Orders",
+    ctaPath: "/purchase-orders",
+  },
+  AUDITOR: {
+    subtitle: "Inspect immutable audit trails, correlation request IDs, version diffs, and CSV exports.",
+    ctaLabel: "Open Audit Logs",
+    ctaPath: "/admin",
+  },
   ADMIN: {
-    subtitle: "Manage internal users, approval limits, categories, and system audit logs.",
+    subtitle: "Manage internal users, role assignments, approval policies, categories, and compliance jobs.",
     ctaLabel: "Open Admin Panel",
     ctaPath: "/admin",
   },
@@ -65,7 +90,7 @@ export default function Dashboard() {
             <div>
               <span className="badge rounded-pill bg-app border border-secondary-subtle text-accent px-3 py-2 mb-3 d-inline-flex align-items-center gap-2">
                 <span className="pulse-dot rounded-circle d-inline-block"></span>
-                ACTIVE SESSION · PHASE 1
+                ACTIVE SESSION · PHASE 2
               </span>
               <h2 className="fw-bold mb-1">
                 Welcome back,{" "}
@@ -227,7 +252,7 @@ export default function Dashboard() {
                 </div>
                 <div className="d-flex justify-content-between py-2 border-bottom border-secondary-subtle">
                   <span className="text-secondary">Session Auth</span>
-                  <span className="fw-semibold">JWT Bearer (60 min)</span>
+                  <span className="fw-semibold">JWT Bearer (15 min + Refresh)</span>
                 </div>
                 <div className="d-flex justify-content-between py-2">
                   <span className="text-secondary">System Currency</span>

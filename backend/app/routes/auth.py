@@ -1,5 +1,8 @@
 import secrets
 
+from fastapi import APIRouter, Cookie, Depends, Header, Request, Response, status
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.core.exceptions import AppError
@@ -17,12 +20,11 @@ from app.schemas.auth import (
     VerifyEmailRequest,
 )
 from app.services import auth_service
-from fastapi import APIRouter, Cookie, Depends, Header, Request, Response, status
-from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["Auth"])
 
 
+# -------------------------------------------- Route helper (_set_auth_cookies) | Used by: accept_invite, login, refresh_session
 def _set_auth_cookies(response: Response, refresh_token: str) -> None:
     csrf_val = secrets.token_urlsafe(24)
     max_age = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600
@@ -46,11 +48,13 @@ def _set_auth_cookies(response: Response, refresh_token: str) -> None:
     )
 
 
+# ----------------------------------------------------------------- Route helper (_clear_auth_cookies) | Used by: logout_session
 def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie("refresh_token", path="/api/v1/auth")
     response.delete_cookie("csrf_token", path="/")
 
 
+# ------------------------------------------------------ Route helper (_require_csrf) | Used by: logout_session, refresh_session
 def _require_csrf(csrf_cookie: str | None, csrf_header: str | None) -> None:
     if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
         raise AppError(
@@ -60,6 +64,7 @@ def _require_csrf(csrf_cookie: str | None, csrf_header: str | None) -> None:
         )
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/auth/register-vendor | Service: auth_service.register_vendor | Schemas: VendorRegisterRequest, VendorRegisterResponse
 @router.post(
     "/auth/register-vendor",
     response_model=VendorRegisterResponse,
@@ -83,6 +88,7 @@ def register_vendor(
     )
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/auth/verify-email || Service: auth_service.verify_email_token, auth_service.build_user_out | Schemas: UserOut, VerifyEmailRequest
 @router.post("/auth/verify-email", response_model=UserOut)
 def verify_email(
     payload: VerifyEmailRequest,
@@ -92,6 +98,7 @@ def verify_email(
     return auth_service.build_user_out(db, user)
 
 
+# ------------------------ [CREATE] Route: POST /api/v1/auth/accept-invite |||| Service: auth_service.accept_vendor_invite, auth_service.build_user_out | Schemas: AcceptInviteRequest, LoginResponse
 @router.post(
     "/auth/accept-invite",
     response_model=LoginResponse,
@@ -112,6 +119,7 @@ def accept_invite(
     )
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/auth/login|| Service: auth_service.login_user, auth_service.build_user_out | Schemas: LoginRequest, LoginResponse
 @router.post("/auth/login", response_model=LoginResponse)
 @limiter.limit("5/minute")
 def login(
@@ -130,6 +138,7 @@ def login(
     )
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/auth/refresh || Service: auth_service.rotate_refresh_token, auth_service.build_user_out | Schemas: LoginResponse
 @router.post("/auth/refresh", response_model=LoginResponse)
 def refresh_session(
     response: Response,
@@ -149,6 +158,7 @@ def refresh_session(
     )
 
 
+# ---------------------------------------- [ACTION] Route: POST /api/v1/auth/logout | Service: auth_service.logout_refresh_token
 @router.post("/auth/logout")
 def logout_session(
     response: Response,
@@ -163,6 +173,7 @@ def logout_session(
     return {"status": "logged_out"}
 
 
+# ------------------------ [ACTION] Route: POST /api/v1/auth/change-password | Service: auth_service.change_user_password || Schemas: ChangePasswordRequest
 @router.post("/auth/change-password")
 def change_password(
     payload: ChangePasswordRequest,
@@ -173,6 +184,7 @@ def change_password(
     return {"status": "password_updated"}
 
 
+# --------------------------------------- [READ] Route: GET /api/v1/me | Service: auth_service.build_user_out || Schemas: UserOut
 @router.get("/me", response_model=UserOut)
 def get_me(
     current_user: User = Depends(get_current_user),

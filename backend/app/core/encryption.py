@@ -1,10 +1,12 @@
 import base64
 import hashlib
 
-from app.core.config import settings
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.core.config import settings
 
+
+# ------------------------ Core (Internal Fernet cipher builder from ENCRYPTION_KEY) || Used by: encryption.py:decrypt_bank_account, encryption.py:encrypt_bank_account
 def _get_fernet() -> Fernet:
     raw_key = settings.FIELD_ENCRYPTION_KEY.strip()
     if raw_key:
@@ -14,6 +16,7 @@ def _get_fernet() -> Fernet:
     return Fernet(derived)
 
 
+# ------------------------ Core (Encrypts vendor bank account numbers at rest) || Used by: services/compliance_service.py, services/vendor_service.py
 def encrypt_bank_account(plain_account: str | None) -> str | None:
     if not plain_account:
         return None
@@ -22,6 +25,7 @@ def encrypt_bank_account(plain_account: str | None) -> str | None:
     return _get_fernet().encrypt(plain_account.encode("utf-8")).decode("utf-8")
 
 
+# ------------------------ Core (Decrypts stored vendor bank account numbers) || Used by: services/compliance_service.py, services/vendor_service.py
 def decrypt_bank_account(stored_value: str | None) -> str | None:
     if not stored_value:
         return None
@@ -33,5 +37,6 @@ def decrypt_bank_account(stored_value: str | None) -> str | None:
         return None
 
 
+# --------------------------------------------------- Core (Checks whether a stored bank string is Fernet-encrypted) || Used by: 
 def is_encrypted_bank_value(stored_value: str | None) -> bool:
     return bool(stored_value and stored_value.startswith("gAAAAA"))

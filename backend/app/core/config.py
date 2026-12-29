@@ -3,6 +3,7 @@ from decimal import Decimal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# ------------------------ Core (Application & env settings (DB, JWT, Cloudinary, CORS)) || Used by: core/config.py:settings (all modules)
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

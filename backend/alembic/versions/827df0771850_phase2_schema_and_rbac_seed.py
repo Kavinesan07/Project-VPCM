@@ -5,18 +5,18 @@ Revises: 4a1f9c2d8e10
 Create Date: 2026-12-21 12:48:45.805631
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
-import app.dbmodel.base
 
+import app.dbmodel.base
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = '827df0771850'
-down_revision: Union[str, Sequence[str], None] = '4a1f9c2d8e10'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = '4a1f9c2d8e10'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -442,8 +442,9 @@ def upgrade() -> None:
     op.create_foreign_key('fk_vendors_compliance_recommended_by', 'vendors', 'users', ['compliance_recommended_by'], ['id'])
 
     from sqlalchemy.orm import Session
+
     from app.core.rbac import ensure_rbac_seeded
-    from app.dbmodel.models import User, UserRoleLink, Role
+    from app.dbmodel.models import Role, User, UserRoleLink
 
     bind = op.get_bind()
     session = Session(bind=bind)

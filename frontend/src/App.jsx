@@ -32,7 +32,7 @@ function App() {
           <Route
             path="/vendor/onboarding"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["VENDOR"]}>
                 <VendorOnboarding />
               </ProtectedRoute>
             }
@@ -40,7 +40,7 @@ function App() {
           <Route
             path="/invitations"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["VENDOR"]}>
                 <InvitationsQuotations />
               </ProtectedRoute>
             }
@@ -48,7 +48,7 @@ function App() {
           <Route
             path="/verification"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["VERIFICATION_OFFICER", "COMPLIANCE_MANAGER"]}>
                 <VerificationQueue />
               </ProtectedRoute>
             }
@@ -56,7 +56,16 @@ function App() {
           <Route
             path="/vendors"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute
+                allowedRoles={[
+                  "VERIFICATION_OFFICER",
+                  "COMPLIANCE_MANAGER",
+                  "PROCUREMENT_OFFICER",
+                  "AUDITOR",
+                  "ADMIN",
+                  "SENIOR_FINANCE_APPROVER",
+                ]}
+              >
                 <VendorDirectory />
               </ProtectedRoute>
             }
@@ -64,7 +73,7 @@ function App() {
           <Route
             path="/requirements"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["PROCUREMENT_OFFICER", "EVALUATOR"]}>
                 <Requirements />
               </ProtectedRoute>
             }
@@ -72,7 +81,15 @@ function App() {
           <Route
             path="/approvals"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute
+                allowedRoles={[
+                  "PROCUREMENT_OFFICER",
+                  "APPROVER",
+                  "SENIOR_FINANCE_APPROVER",
+                  "AUDITOR",
+                  "ADMIN",
+                ]}
+              >
                 <Approvals />
               </ProtectedRoute>
             }
@@ -80,7 +97,17 @@ function App() {
           <Route
             path="/purchase-orders"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute
+                allowedRoles={[
+                  "VENDOR",
+                  "PROCUREMENT_OFFICER",
+                  "APPROVER",
+                  "SENIOR_FINANCE_APPROVER",
+                  "RECEIVING_OFFICER",
+                  "AUDITOR",
+                  "ADMIN",
+                ]}
+              >
                 <PurchaseOrders />
               </ProtectedRoute>
             }
@@ -88,7 +115,15 @@ function App() {
           <Route
             path="/admin"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["ADMIN", "AUDITOR"]}>
+                <Admin />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/audit-logs"
+            element={
+              <ProtectedRoute allowedRoles={["AUDITOR"]}>
                 <Admin />
               </ProtectedRoute>
             }

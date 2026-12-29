@@ -16,6 +16,7 @@ COMMON_PASSWORDS: frozenset[str] = frozenset(
 )
 
 
+# --------------------------------------- Core (Enforces password complexity & length rules) || Used by: services/auth_service.py
 def validate_strong_password(password: str, *, email: str | None = None) -> None:
     if not password or not password.strip() or len(password) < 12 or len(password) > 72:
         raise AppError(

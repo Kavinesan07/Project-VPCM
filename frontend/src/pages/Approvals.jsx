@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { ApiError, apiRequest } from "../api";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { apiRequest, downloadQuotationFile, toErrorState } from "../api";
+import PageAlert from "../components/PageAlert";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
@@ -9,7 +10,9 @@ const STATUS_FILTERS = ["ALL", "PENDING_APPROVAL", "APPROVED", "REJECTED"];
 
 export default function Approvals() {
   const { user } = useAuth();
-  const isApprover = user?.role === "APPROVER";
+  const location = useLocation();
+  const focusId = Number(new URLSearchParams(location.search).get("focusId")) || 0;
+  const isApprover = ["APPROVER", "SENIOR_FINANCE_APPROVER"].includes(user?.role);
   const isOfficer = user?.role === "PROCUREMENT_OFFICER";
 
   const [statusFilter, setStatusFilter] = useState(
@@ -17,20 +20,53 @@ export default function Approvals() {
   );
   const [purchases, setPurchases] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [quotationDetail, setQuotationDetail] = useState(null);
   const [comment, setComment] = useState("");
   const [poNotes, setPoNotes] = useState("");
+  const [receivingOfficers, setReceivingOfficers] = useState([]);
+  const [receivingOfficerId, setReceivingOfficerId] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const detailRef = useRef(null);
+
+  const scrollToDetail = () => {
+    window.setTimeout(() => {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const qId = selected?.quotation_id;
+    if (!qId) return undefined;
+    apiRequest(`/quotations/${qId}`)
+      .then((q) => {
+        if (active) setQuotationDetail(q || null);
+      })
+      .catch(() => {
+        if (active) setQuotationDetail(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected?.quotation_id]);
+
+  const activeQuote =
+    quotationDetail && quotationDetail.id === selected?.quotation_id ? quotationDetail : null;
 
   const applyPurchases = useCallback((res) => {
     const list = res.items || [];
     setPurchases(list);
-    setSelected((prev) =>
-      prev ? list.find((item) => item.id === prev.id) || list[0] || null : list[0] || null
-    );
-  }, []);
+    setSelected((prev) => {
+      if (focusId > 0) {
+        const hit = list.find((item) => item.id === focusId);
+        if (hit) return hit;
+      }
+      return prev ? list.find((item) => item.id === prev.id) || list[0] || null : list[0] || null;
+    });
+  }, [focusId]);
 
   const loadPurchases = useCallback(async () => {
     setLoading(true);
@@ -41,7 +77,7 @@ export default function Approvals() {
       const res = await apiRequest(`/purchases?page=1&page_size=50${qs}`);
       applyPurchases(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load purchases.");
+      setError(toErrorState(err, "Failed to load purchases."));
     } finally {
       setLoading(false);
     }
@@ -51,16 +87,20 @@ export default function Approvals() {
     let active = true;
     const qs =
       !isApprover && statusFilter !== "ALL" ? `&status=${statusFilter}` : "";
-    apiRequest(`/purchases?page=1&page_size=50${qs}`)
-      .then((res) => {
+    Promise.all([
+      apiRequest(`/purchases?page=1&page_size=50${qs}`),
+      isOfficer ? apiRequest("/receiving-officers").catch(() => []) : Promise.resolve([]),
+    ])
+      .then(([res, roList]) => {
         if (active) {
           setError("");
           applyPurchases(res);
+          setReceivingOfficers(Array.isArray(roList) ? roList : []);
         }
       })
       .catch((err) => {
         if (active) {
-          setError(err instanceof ApiError ? err.message : "Failed to load purchases.");
+          setError(toErrorState(err, "Failed to load purchases."));
         }
       })
       .finally(() => {
@@ -69,7 +109,7 @@ export default function Approvals() {
     return () => {
       active = false;
     };
-  }, [applyPurchases, isApprover, statusFilter]);
+  }, [applyPurchases, isApprover, isOfficer, statusFilter]);
 
   const handleDecision = async (action) => {
     if (!selected) return;
@@ -100,13 +140,7 @@ export default function Approvals() {
       );
       await loadPurchases();
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-          : `Failed to ${action} purchase.`
-      );
+      setError(toErrorState(err, `Failed to ${action} purchase.`));
     } finally {
       setBusy(false);
     }
@@ -128,16 +162,39 @@ export default function Approvals() {
     setError("");
     setSuccess("");
     try {
-      const body = poNotes.trim() ? { notes: poNotes.trim() } : {};
+      const body = {};
+      if (poNotes.trim()) body.notes = poNotes.trim();
+      if (receivingOfficerId.trim()) {
+        body.receiving_officer_id = Number(receivingOfficerId.trim());
+      }
       const po = await apiRequest(`/purchases/${selected.id}/purchase-order`, {
         method: "POST",
         body: JSON.stringify(body),
       });
       setPoNotes("");
+      setReceivingOfficerId("");
       setSuccess(`Purchase Order ${po.po_number} issued successfully.`);
       await loadPurchases();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to issue Purchase Order.");
+      setError(toErrorState(err, "Failed to issue Purchase Order."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNewRound = async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const updated = await apiRequest(`/purchases/${selected.id}/new-round`, {
+        method: "POST",
+      });
+      setSuccess(`Started approval round #${updated.approval_round} for Purchase #${updated.id}.`);
+      await loadPurchases();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to start new approval round.");
     } finally {
       setBusy(false);
     }
@@ -181,8 +238,12 @@ export default function Approvals() {
           )}
         </div>
 
-        {error && <div className="alert alert-danger mb-3">{error}</div>}
-        {success && <div className="alert alert-success mb-3">{success}</div>}
+        <PageAlert
+          error={error}
+          success={success}
+          onDismissError={() => setError("")}
+          onDismissSuccess={() => setSuccess("")}
+        />
 
         <div className="row g-4">
           <div className="col-lg-5">
@@ -216,6 +277,7 @@ export default function Approvals() {
                         setSelected(p);
                         setError("");
                         setSuccess("");
+                        scrollToDetail();
                       }}
                       className={`text-start p-3 rounded-3 border bg-app ${
                         selected?.id === p.id ? "border-warning" : "border-secondary-subtle"
@@ -249,7 +311,7 @@ export default function Approvals() {
             </div>
           </div>
 
-          <div className="col-lg-7">
+          <div className="col-lg-7" ref={detailRef}>
             {!selected ? (
               <div className="surface-card rounded-4 p-5 text-center text-secondary">
                 Select a purchase recommendation to inspect details.
@@ -283,7 +345,27 @@ export default function Approvals() {
                   <div className="col-sm-6">
                     <span className="text-secondary">Approval Rule:</span>{" "}
                     {selected.approvals_received} / {selected.required_approvals} required
+                    {selected.approval_policy_version
+                      ? ` (Policy v${selected.approval_policy_version}, Round #${
+                          selected.approval_round || 1
+                        })`
+                      : ""}
                   </div>
+                  {selected.requires_senior_finance && (
+                    <div className="col-12">
+                      <span className="badge bg-warning text-dark">
+                        Senior Finance Approver Required
+                      </span>
+                    </div>
+                  )}
+                  {selected.vendor_status &&
+                    !["ACTIVE", "APPROVED"].includes(selected.vendor_status) && (
+                      <div className="col-12">
+                        <div className="alert alert-danger py-1 px-2 small mb-0">
+                          Warning: Vendor status is {selected.vendor_status} (PO issuance blocked until reinstated).
+                        </div>
+                      </div>
+                    )}
                   <div className="col-sm-6">
                     <span className="text-secondary">Quotation ID:</span> #{selected.quotation_id}
                   </div>
@@ -304,6 +386,116 @@ export default function Approvals() {
                     </div>
                   )}
                 </div>
+
+                {activeQuote && (
+                  <div className="p-3 rounded-3 bg-app border border-secondary-subtle mb-4 small">
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                      <h6 className="fw-bold text-accent mb-0">
+                        Awarded Quotation Details (#{activeQuote.id})
+                      </h6>
+                      {activeQuote.supporting_original_filename && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadQuotationFile(
+                              activeQuote.id,
+                              activeQuote.supporting_original_filename
+                            )
+                          }
+                          className="btn btn-sm btn-outline-light rounded-pill px-3"
+                        >
+                          <i className="bi bi-download me-1"></i>
+                          {activeQuote.supporting_original_filename}
+                        </button>
+                      )}
+                    </div>
+                    <div className="row g-2 mb-2">
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Unit Price:</span>{" "}
+                        <strong>
+                          {selected.currency} {activeQuote.unit_price}
+                        </strong>
+                      </div>
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Quantity:</span>{" "}
+                        <strong>{activeQuote.quantity}</strong>
+                      </div>
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Lead Time:</span>{" "}
+                        <strong>{activeQuote.lead_time_days} days</strong>
+                      </div>
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Valid Until:</span>{" "}
+                        <strong>{activeQuote.valid_until}</strong>
+                      </div>
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Price Score:</span>{" "}
+                        <strong>{activeQuote.price_score ?? "—"} / 10</strong>
+                      </div>
+                      <div className="col-sm-4">
+                        <span className="text-secondary">Weighted Total:</span>{" "}
+                        <strong className="text-accent">
+                          {activeQuote.weighted_total ?? "—"} / 100
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="pt-2 border-top border-secondary-subtle mb-2">
+                      <span className="text-secondary">Technical Response:</span>{" "}
+                      <div>{activeQuote.technical_response}</div>
+                    </div>
+                    {activeQuote.items?.length > 0 && (
+                      <div className="pt-2 border-top border-secondary-subtle mb-2">
+                        <div className="text-secondary mb-1">Line Items:</div>
+                        <table className="table table-dark table-sm mb-0">
+                          <thead>
+                            <tr className="text-secondary">
+                              <th>Item</th>
+                              <th>Unit Price</th>
+                              <th>Qty</th>
+                              <th>Total</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {activeQuote.items.map((it) => (
+                              <tr key={it.id}>
+                                <td>{it.description || `Item #${it.requirement_item_id}`}</td>
+                                <td>{it.unit_price}</td>
+                                <td>{it.quantity}</td>
+                                <td>{it.line_total}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    {activeQuote.scores?.length > 0 && (
+                      <div className="pt-2 border-top border-secondary-subtle">
+                        <div className="text-secondary mb-1">Evaluation Criteria Scores:</div>
+                        <div className="d-flex flex-column gap-1">
+                          {activeQuote.scores.map((sc) => (
+                            <div key={sc.id} className="d-flex justify-content-between gap-2">
+                              <span>
+                                <strong>{sc.criterion_name || `Criterion #${sc.criterion_id}`}</strong>
+                                {sc.weight ? ` (${sc.weight}%)` : ""}:{" "}
+                                <span className="text-secondary">{sc.justification}</span>
+                              </span>
+                              <span className="text-accent fw-bold flex-shrink-0">
+                                {sc.score} / 10
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selected.status === "APPROVED" && !selected.purchase_order_id && !isOfficer && (
+                  <div className="alert alert-info small mb-4">
+                    <i className="bi bi-check-circle me-2"></i>
+                    Purchase is <strong>APPROVED</strong>. Next step: Procurement Officer issues the Purchase Order under <strong>Approvals &amp; Issue PO</strong>.
+                  </div>
+                )}
 
                 <h6 className="fw-bold text-accent mb-2">Approval History</h6>
                 {selected.approvals?.length ? (
@@ -374,6 +566,19 @@ export default function Approvals() {
                       className="pt-3 border-top border-secondary-subtle"
                     >
                       <h6 className="fw-bold text-accent mb-2">Issue Purchase Order</h6>
+                      <select
+                        aria-label="Optional Receiving Officer"
+                        className="form-select mb-2"
+                        value={receivingOfficerId}
+                        onChange={(e) => setReceivingOfficerId(e.target.value)}
+                      >
+                        <option value="">Optional: Assign Receiving Officer...</option>
+                        {receivingOfficers.map((ro) => (
+                          <option key={ro.id} value={ro.id}>
+                            {ro.full_name} ({ro.email})
+                          </option>
+                        ))}
+                      </select>
                       <textarea
                         rows={2}
                         className="form-control mb-3"
@@ -390,6 +595,19 @@ export default function Approvals() {
                       </button>
                     </form>
                   )}
+
+                {isOfficer && selected.status === "REJECTED" && (
+                  <div className="pt-3 border-top border-secondary-subtle">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleNewRound}
+                      className="btn btn-outline-warning rounded-pill px-4"
+                    >
+                      Start New Approval Round
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

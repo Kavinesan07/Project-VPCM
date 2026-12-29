@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import {
   ApiError,
   apiRequest,
   downloadQuotationFile,
+  toErrorState,
   validateAllowedUploadFile,
 } from "../api";
+import PageAlert from "../components/PageAlert";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
 
@@ -19,6 +22,7 @@ function formatCountdown(deadlineIso) {
 }
 
 export default function InvitationsQuotations() {
+  const location = useLocation();
   const [invitations, setInvitations] = useState([]);
   const [selectedInv, setSelectedInv] = useState(null);
   const [quotation, setQuotation] = useState(null);
@@ -34,6 +38,9 @@ export default function InvitationsQuotations() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
+  const [quoteItems, setQuoteItems] = useState([]);
+  const [reviseReason, setReviseReason] = useState("");
+  const detailRef = useRef(null);
 
   const loadInvitations = async () => {
     const res = await apiRequest("/invitations");
@@ -47,7 +54,7 @@ export default function InvitationsQuotations() {
         if (active) setInvitations(res || []);
       })
       .catch((err) => {
-        if (active) setError(err instanceof ApiError ? err.message : "Failed to load invitations.");
+        if (active) setError(toErrorState(err, "Failed to load invitations."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -57,7 +64,7 @@ export default function InvitationsQuotations() {
     };
   }, []);
 
-  const openInvitation = async (inv) => {
+  const openInvitation = useCallback(async (inv) => {
     setSelectedInv(inv);
     setError("");
     setSuccess("");
@@ -66,6 +73,14 @@ export default function InvitationsQuotations() {
       try {
         const q = await apiRequest(`/quotations/${inv.quotation_id}`);
         setQuotation(q);
+        setQuoteItems(
+          (q.items || []).map((it) => ({
+            requirement_item_id: it.requirement_item_id,
+            description: it.description,
+            unit_price: String(it.unit_price),
+            quantity: String(it.quantity),
+          }))
+        );
         setForm({
           unit_price: String(q.unit_price),
           quantity: String(q.quantity),
@@ -74,10 +89,11 @@ export default function InvitationsQuotations() {
           technical_response: q.technical_response,
         });
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : "Failed to load quotation.");
+        setError(toErrorState(err, "Failed to load quotation."));
       }
     } else {
       setQuotation(null);
+      setQuoteItems([]);
       setForm({
         unit_price: "",
         quantity: inv.quantity ? String(inv.quantity) : "",
@@ -86,7 +102,26 @@ export default function InvitationsQuotations() {
         technical_response: "",
       });
     }
-  };
+    window.setTimeout(() => {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }, []);
+
+  useEffect(() => {
+    const focusId = Number(new URLSearchParams(location.search).get("focusId")) || 0;
+    if (!focusId || !invitations.length) return undefined;
+    const match = invitations.find(
+      (inv) =>
+        inv.requirement_id === focusId ||
+        inv.invitation_id === focusId ||
+        inv.quotation_id === focusId
+    );
+    if (!match) return undefined;
+    const timer = window.setTimeout(() => {
+      openInvitation(match);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [invitations, location.search, openInvitation]);
 
   const isLocked =
     !selectedInv ||
@@ -107,12 +142,20 @@ export default function InvitationsQuotations() {
     setFieldErrors({});
 
     const payload = {
-      unit_price: form.unit_price,
-      quantity: Number(form.quantity),
       lead_time_days: Number(form.lead_time_days),
       valid_until: form.valid_until,
       technical_response: form.technical_response.trim(),
     };
+    if (quoteItems.length > 0) {
+      payload.items = quoteItems.map((it) => ({
+        requirement_item_id: it.requirement_item_id,
+        unit_price: it.unit_price,
+        quantity: Number(it.quantity),
+      }));
+    } else {
+      payload.unit_price = form.unit_price;
+      payload.quantity = Number(form.quantity);
+    }
 
     try {
       let saved;
@@ -133,14 +176,8 @@ export default function InvitationsQuotations() {
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fieldErrors);
-        setError(
-          err.details?.length
-            ? `${err.message} ${err.details.map((d) => d.message).join(" ")}`
-            : err.message
-        );
-      } else {
-        setError("Failed to save quotation.");
       }
+      setError(toErrorState(err, "Failed to save quotation."));
     } finally {
       setBusy(false);
     }
@@ -166,11 +203,7 @@ export default function InvitationsQuotations() {
       setQuotation(updated);
       setSuccess("Supporting file attached.");
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.details?.[0]?.message || err.message
-          : "File upload failed."
-      );
+      setError(toErrorState(err, "File upload failed."));
     } finally {
       setBusy(false);
     }
@@ -197,7 +230,32 @@ export default function InvitationsQuotations() {
       await loadInvitations();
       setSuccess("Quotation submitted and locked.");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Submission failed.");
+      setError(toErrorState(err, "Submission failed."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReviseQuotation = async () => {
+    if (!quotation) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const nextDraft = await apiRequest(`/quotations/${quotation.id}/revise`, {
+        method: "POST",
+        body: JSON.stringify(
+          reviseReason.trim().length >= 5 ? { reason: reviseReason.trim() } : {}
+        ),
+      });
+      setReviseReason("");
+      setQuotation(nextDraft);
+      await loadInvitations();
+      setSuccess(
+        `Revision #${nextDraft.revision_number} created as editable DRAFT.`
+      );
+    } catch (err) {
+      setError(toErrorState(err, "Failed to start quotation revision."));
     } finally {
       setBusy(false);
     }
@@ -213,8 +271,12 @@ export default function InvitationsQuotations() {
           </p>
         </div>
 
-        {error && <div className="alert alert-danger mb-3">{error}</div>}
-        {success && <div className="alert alert-success mb-3">{success}</div>}
+        <PageAlert
+          error={error}
+          success={success}
+          onDismissError={() => setError("")}
+          onDismissSuccess={() => setSuccess("")}
+        />
 
         <div className="row g-4">
           <div className="col-lg-5">
@@ -256,7 +318,7 @@ export default function InvitationsQuotations() {
             </div>
           </div>
 
-          <div className="col-lg-7">
+          <div className="col-lg-7" ref={detailRef}>
             {!selectedInv ? (
               <div className="surface-card rounded-4 p-5 text-center text-secondary">
                 Select an invitation to prepare or view your quotation.
@@ -278,19 +340,78 @@ export default function InvitationsQuotations() {
                   <div className="alert alert-success small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
                     <span>
                       Submitted at {new Date(quotation.submitted_at).toLocaleString()}. Quotation is locked.
+                      {quotation.revision_number ? ` (Revision #${quotation.revision_number})` : ""}
                     </span>
-                    {quotation.supporting_original_filename && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          downloadQuotationFile(quotation.id, quotation.supporting_original_filename)
-                        }
-                        className="btn btn-sm btn-outline-light"
-                      >
-                        <i className="bi bi-download me-1"></i>
-                        {quotation.supporting_original_filename}
-                      </button>
-                    )}
+                    <div className="d-flex flex-wrap gap-2 align-items-center">
+                      {quotation.supporting_original_filename && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadQuotationFile(quotation.id, quotation.supporting_original_filename)
+                          }
+                          className="btn btn-sm btn-outline-light"
+                        >
+                          <i className="bi bi-download me-1"></i>
+                          {quotation.supporting_original_filename}
+                        </button>
+                      )}
+                      {selectedInv.requirement_status === "PUBLISHED" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleReviseQuotation}
+                          className="btn btn-sm btn-warning text-dark fw-semibold"
+                        >
+                          Revise Before Deadline
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {quoteItems.length > 0 && (
+                  <div className="p-3 rounded-3 bg-app border border-secondary-subtle mb-3">
+                    <div className="small fw-bold text-accent mb-2">Line Items Pricing</div>
+                    {quoteItems.map((it, idx) => (
+                      <div className="row g-2 align-items-center mb-2 small" key={it.requirement_item_id}>
+                        <div className="col-md-6">{it.description || `Item #${it.requirement_item_id}`}</div>
+                        <div className="col-md-3">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            className="form-control form-control-sm"
+                            placeholder="Unit Price"
+                            disabled={isLocked}
+                            value={it.unit_price}
+                            onChange={(e) =>
+                              setQuoteItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, unit_price: e.target.value } : row
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="col-md-3">
+                          <input
+                            type="number"
+                            min="1"
+                            className="form-control form-control-sm"
+                            placeholder="Qty"
+                            disabled={isLocked}
+                            value={it.quantity}
+                            onChange={(e) =>
+                              setQuoteItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, quantity: e.target.value } : row
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
 

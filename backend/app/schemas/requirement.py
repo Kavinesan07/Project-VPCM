@@ -14,6 +14,7 @@ from app.schemas.common import (
 )
 
 
+# ------------------------------------------------------------------------------------- Routes: POST /api/v1/categories [CREATE]
 class CategoryCreateRequest(StrictRequestModel):
     name: str
     is_active: bool = True
@@ -26,12 +27,15 @@ class CategoryCreateRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes: PATCH /api/v1/categories/{category_id} [UPDATE]; GET /api/v1/categories [READ]; POST /api/v1/categories [CREATE]
 class CategoryOut(ORMResponseModel):
     id: int
     name: str
     is_active: bool
+    over_delivery_tolerance_pct: Decimal = Decimal("0.00")
 
 
+# ------------------------ Routes (via _validate_criteria_list, RequirementCreateRequest): POST /api/v1/requirements [CREATE]; PATCH /api/v1/requirements/{requirement_id} [UPDATE]
 class CriterionInput(StrictRequestModel):
     name: str
     weight: int = Field(..., ge=1, le=100)
@@ -45,6 +49,7 @@ class CriterionInput(StrictRequestModel):
         return cleaned
 
 
+# ------------------------ Routes (via RequirementDetailOut): POST /api/v1/requirements/{requirement_id}/close-quotations [ACTION]; POST /api/v1/requirements [CREATE]; GET /api/v1/requirements/{requirement_id} [READ]; +3 more
 class CriterionOut(ORMResponseModel):
     id: int
     name: str
@@ -52,6 +57,7 @@ class CriterionOut(ORMResponseModel):
     criterion_type: str
 
 
+# ------------------------------------------------------------ Routes: POST /api/v1/requirements/{requirement_id}/items [CREATE]
 class RequirementItemInput(StrictRequestModel):
     description: str
     quantity: int = Field(..., ge=1, le=100000)
@@ -73,6 +79,7 @@ class RequirementItemInput(StrictRequestModel):
         return checked
 
 
+# ------------------------------------------------- Routes: PATCH /api/v1/requirements/{requirement_id}/items/{item_id} [UPDATE]
 class RequirementItemPatchRequest(StrictRequestModel):
     version: int | None = Field(default=None, ge=1)
     change_reason: str | None = None
@@ -97,13 +104,14 @@ class RequirementItemPatchRequest(StrictRequestModel):
         return validate_money(v, "estimated_unit_price")
 
     @model_validator(mode="after")
-    def require_field(self) -> "RequirementItemPatchRequest":
+    def require_field(self) -> RequirementItemPatchRequest:
         editable = self.model_fields_set - {"version", "change_reason"}
         if not editable:
             raise ValueError("At least one item field must be provided.")
         return self
 
 
+# ------------------------ Routes: GET /api/v1/requirements/{requirement_id}/items [READ]; POST /api/v1/requirements/{requirement_id}/items [CREATE]; PATCH /api/v1/requirements/{requirement_id}/items/{item_id} [UPDATE]
 class RequirementItemOut(ORMResponseModel):
     id: int
     requirement_id: int
@@ -116,6 +124,7 @@ class RequirementItemOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------------------ Routes: GET /api/v1/requirements/{requirement_id}/versions [READ]
 class RequirementVersionOut(ORMResponseModel):
     id: int
     requirement_id: int
@@ -126,6 +135,7 @@ class RequirementVersionOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------ Schema Validator (_validate_criteria_list) | Used by: requirement.py:RequirementCreateRequest, requirement.py:RequirementPatchRequest
 def _validate_criteria_list(
     criteria: list[CriterionInput] | None,
 ) -> list[CriterionInput] | None:
@@ -144,6 +154,7 @@ def _validate_criteria_list(
     return criteria
 
 
+# ----------------------------------------------------------------------------------- Routes: POST /api/v1/requirements [CREATE]
 class RequirementCreateRequest(StrictRequestModel):
     title: str
     category_id: int
@@ -196,6 +207,7 @@ class RequirementCreateRequest(StrictRequestModel):
         return _validate_criteria_list(v)
 
 
+# ----------------------------------------------------------------- Routes: PATCH /api/v1/requirements/{requirement_id} [UPDATE]
 class RequirementPatchRequest(StrictRequestModel):
     version: int = Field(..., ge=1)
     change_reason: str | None = None
@@ -253,6 +265,7 @@ class RequirementPatchRequest(StrictRequestModel):
         return _validate_criteria_list(v)
 
 
+# ----------------------------------------------------------- Routes: POST /api/v1/requirements/{requirement_id}/cancel [ACTION]
 class RequirementCancelRequest(StrictRequestModel):
     reason: str
 
@@ -264,10 +277,12 @@ class RequirementCancelRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------------------------------------ Routes: POST /api/v1/requirements/{requirement_id}/invitations [CREATE]
 class InvitationCreateRequest(StrictRequestModel):
     vendor_id: int
 
 
+# ------------------------------------------------------ Routes: POST /api/v1/requirements/{requirement_id}/invitations [CREATE]
 class InvitationOut(ORMResponseModel):
     id: int
     requirement_id: int
@@ -277,6 +292,7 @@ class InvitationOut(ORMResponseModel):
     created_at: datetime
 
 
+# ------------------------------------------------------- Routes (via PaginatedRequirementsOut): GET /api/v1/requirements [READ]
 class RequirementListItemOut(ORMResponseModel):
     id: int
     title: str
@@ -294,6 +310,7 @@ class RequirementListItemOut(ORMResponseModel):
     created_at: datetime
 
 
+# -------------------------------------------------------------------------------------- Routes: GET /api/v1/requirements [READ]
 class PaginatedRequirementsOut(BaseModel):
     items: list[RequirementListItemOut]
     total: int
@@ -301,6 +318,7 @@ class PaginatedRequirementsOut(BaseModel):
     page_size: int
 
 
+# ------------------------ Routes: POST /api/v1/requirements/{requirement_id}/close-quotations [ACTION]; POST /api/v1/requirements [CREATE]; GET /api/v1/requirements/{requirement_id} [READ]; +3 more
 class RequirementDetailOut(ORMResponseModel):
     id: int
     title: str

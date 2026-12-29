@@ -10,6 +10,7 @@ from app.schemas.common import (
 )
 
 
+# ------------------------------- Routes: POST /api/v1/auth/register-vendor [CREATE]; POST /api/v2/auth/register-vendor [CREATE]
 class VendorRegisterRequest(StrictRequestModel):
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=72)
@@ -28,6 +29,7 @@ class VendorRegisterRequest(StrictRequestModel):
         return v
 
 
+# ------------------------------- Routes: POST /api/v1/auth/register-vendor [CREATE]; POST /api/v2/auth/register-vendor [CREATE]
 class VendorRegisterResponse(ORMResponseModel):
     user_id: int
     vendor_id: int
@@ -39,6 +41,7 @@ class VendorRegisterResponse(ORMResponseModel):
     verification_token: str | None = None
 
 
+# ------------------------------------------------------------------------------------- Routes: POST /api/v1/auth/login [ACTION]
 class LoginRequest(StrictRequestModel):
     email: EmailStr
     password: str = Field(..., min_length=1, max_length=72)
@@ -56,6 +59,7 @@ class LoginRequest(StrictRequestModel):
         return v
 
 
+# ----------------------------------------------------------------------------- Routes: POST /api/v1/auth/accept-invite [CREATE]
 class AcceptInviteRequest(StrictRequestModel):
     token: str = Field(..., min_length=10, max_length=200)
     full_name: str
@@ -69,15 +73,18 @@ class AcceptInviteRequest(StrictRequestModel):
         return cleaned
 
 
+# ------------------------------------------------------------------------------ Routes: POST /api/v1/auth/verify-email [ACTION]
 class VerifyEmailRequest(StrictRequestModel):
     token: str = Field(..., min_length=10, max_length=200)
 
 
+# --------------------------------------------------------------------------- Routes: POST /api/v1/auth/change-password [ACTION]
 class ChangePasswordRequest(StrictRequestModel):
     current_password: str = Field(..., min_length=1, max_length=72)
     new_password: str = Field(..., min_length=12, max_length=72)
 
 
+# ------------------------ Routes: POST /api/v1/admin/users [CREATE]; PATCH /api/v1/admin/users/{user_id} [UPDATE]; POST /api/v1/auth/verify-email [ACTION]; +1 more
 class UserOut(ORMResponseModel):
     id: int
     email: EmailStr
@@ -92,6 +99,7 @@ class UserOut(ORMResponseModel):
     approval_limit: Decimal | None = None
 
 
+# ------------------------ Routes: POST /api/v1/auth/accept-invite [CREATE]; POST /api/v1/auth/login [ACTION]; POST /api/v1/auth/refresh [ACTION]
 class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
