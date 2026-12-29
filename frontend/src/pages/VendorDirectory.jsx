@@ -30,7 +30,6 @@ export default function VendorDirectory() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ items: [], total: 0, page: 1, page_size: 10 });
   const [selectedVendor, setSelectedVendor] = useState(null);
-  const [scorecard, setScorecard] = useState(null);
   const [unmaskedBank, setUnmaskedBank] = useState(null);
   const [bankReason, setBankReason] = useState("");
   const [loading, setLoading] = useState(true);
@@ -69,12 +68,6 @@ export default function VendorDirectory() {
     try {
       const detail = await apiRequest(`/vendors/${vendorId}`);
       setSelectedVendor(detail);
-      try {
-        const sc = await apiRequest(`/vendors/${vendorId}/scorecard`);
-        setScorecard(sc);
-      } catch {
-        setScorecard(null);
-      }
       window.setTimeout(() => {
         detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 60);
@@ -121,8 +114,8 @@ export default function VendorDirectory() {
               <h3 className="fw-bold mb-1">Vendor Directory</h3>
               <p className="text-secondary small mb-0">
                 {isProcurement
-                  ? "Eligible vendors for invitations and scorecards."
-                  : "Browse vendors and inspect 12-month scorecards."}
+                  ? "Eligible vendors for requirement invitations."
+                  : "Browse vendors and inspect profile details."}
               </p>
             </div>
             <span className="badge rounded-pill bg-app border border-secondary-subtle text-accent px-3 py-2">
@@ -279,32 +272,6 @@ export default function VendorDirectory() {
                     <strong>{unmaskedBank.bank_name}</strong>: {unmaskedBank.bank_account_number}
                   </div>
                 )}
-              </div>
-            )}
-
-            {scorecard && (
-              <div className="p-3 rounded-3 bg-app border border-secondary-subtle mb-3">
-                <div className="small fw-bold text-accent mb-2">
-                  12-Month Performance Scorecard
-                </div>
-                <div className="row g-2 small">
-                  <div className="col-sm-3">
-                    <span className="text-secondary">Orders (12m):</span>{" "}
-                    <strong>{scorecard.orders_12m}</strong>
-                  </div>
-                  <div className="col-sm-3">
-                    <span className="text-secondary">On-Time:</span>{" "}
-                    <strong>{scorecard.on_time_pct ?? "—"}%</strong>
-                  </div>
-                  <div className="col-sm-3">
-                    <span className="text-secondary">Avg Quality:</span>{" "}
-                    <strong>{scorecard.avg_quality_pct ?? "—"}%</strong>
-                  </div>
-                  <div className="col-sm-3">
-                    <span className="text-secondary">Avg Rating:</span>{" "}
-                    <strong>{scorecard.avg_rating ?? "—"} / 5</strong>
-                  </div>
-                </div>
               </div>
             )}
 

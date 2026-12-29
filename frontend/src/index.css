@@ -358,6 +358,21 @@ h3,
   flex-shrink: 0;
 }
 
+.vpcm-slide-down {
+  animation: vpcmSlideDown 0.24s ease-out;
+}
+
+@keyframes vpcmSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .vpcm-audit-table-wrap {
   border: 1px solid #262626;
   border-radius: 0.85rem;

@@ -641,6 +641,15 @@ def create_change_request(
         entity_id=req.id,
         details={"vendor_id": vendor.id, "change_type": req.change_type},
     )
+    notify_users(
+        db,
+        user_ids=get_active_user_ids_for_role(db, UserRole.VERIFICATION_OFFICER.value),
+        event_type="VENDOR_CHANGE_REQUEST_SUBMITTED",
+        title="Vendor Change Request Submitted",
+        message=f"{vendor.legal_name} submitted a {req.change_type} change request (#{req.id}).",
+        entity_type="VENDOR_CHANGE_REQUEST",
+        entity_id=req.id,
+    )
     db.commit()
     db.refresh(req)
     return _sanitize_change_request_for_out(req)
@@ -748,6 +757,26 @@ def verify_change_request(
         entity_id=req.id,
         details={"approve": payload.approve, "status": req.status},
     )
+    if req.status == ChangeRequestStatus.PENDING_COMPLIANCE.value:
+        notify_users(
+            db,
+            user_ids=get_active_user_ids_for_role(db, UserRole.COMPLIANCE_MANAGER.value),
+            event_type="VENDOR_CHANGE_REQUEST_READY",
+            title="Bank Change Request Needs Approval",
+            message=f"Verified bank change request #{req.id} awaits final Compliance decision.",
+            entity_type="VENDOR_CHANGE_REQUEST",
+            entity_id=req.id,
+        )
+    else:
+        notify_users(
+            db,
+            user_ids=get_vendor_user_ids(db, req.vendor_id, owners_only=True),
+            event_type="VENDOR_CHANGE_REQUEST_DECIDED",
+            title=f"Change Request {req.status.title()}",
+            message=f"Your {req.change_type} change request #{req.id} was {req.status.lower()}.",
+            entity_type="VENDOR_CHANGE_REQUEST",
+            entity_id=req.id,
+        )
     db.commit()
     db.refresh(req)
     return _sanitize_change_request_for_out(req)
@@ -786,6 +815,16 @@ def decide_change_request(
         _apply_change_request(db, req, manager.id)
     else:
         req.status = ChangeRequestStatus.REJECTED.value
+
+    notify_users(
+        db,
+        user_ids=get_vendor_user_ids(db, req.vendor_id, owners_only=True),
+        event_type="VENDOR_CHANGE_REQUEST_DECIDED",
+        title=f"Bank Change {req.status.title()}",
+        message=f"Your {req.change_type} change request #{req.id} was {req.status.lower()}.",
+        entity_type="VENDOR_CHANGE_REQUEST",
+        entity_id=req.id,
+    )
 
     write_audit(
         db,

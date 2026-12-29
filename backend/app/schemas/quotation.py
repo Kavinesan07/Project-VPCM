@@ -10,6 +10,7 @@ from app.schemas.common import (
     strip_and_check_len,
     validate_money,
 )
+from app.schemas.requirement import RequirementItemOut
 
 
 # --------------------------------------------------------------------------------------- Routes: GET /api/v1/invitations [READ]
@@ -18,12 +19,18 @@ class VendorInvitationOut(BaseModel):
     requirement_id: int
     requirement_title: str
     requirement_status: str
+    category_name: str | None = None
+    description: str | None = None
+    specifications: str | None = None
     quantity: int | None = None
     unit_of_measure: str | None = None
+    estimated_unit_price: Decimal | None = None
+    estimated_total: Decimal | None = None
     currency: str
     delivery_location: str | None = None
     quotation_deadline: datetime | None = None
     delivery_target: date | None = None
+    items: list[RequirementItemOut] = Field(default_factory=list)
     quotation_id: int | None = None
     quotation_status: str | None = None
 
