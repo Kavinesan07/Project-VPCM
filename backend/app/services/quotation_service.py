@@ -1011,6 +1011,15 @@ def submit_quotation(
     q.status = QuotationStatus.SUBMITTED.value
     q.submitted_at = now
     _record_quotation_version(db, q, vendor_user.id, change_reason="Submitted quotation")
+    notify_users(
+        db,
+        user_ids=[req.created_by],
+        event_type="QUOTATION_SUBMITTED",
+        title="Sealed Quotation Submitted",
+        message=f"{vendor.legal_name} submitted a sealed quotation for '{req.title}' (Rev #{q.revision_number}).",
+        entity_type="REQUIREMENT",
+        entity_id=req.id,
+    )
     write_audit(
         db,
         actor_id=vendor_user.id,

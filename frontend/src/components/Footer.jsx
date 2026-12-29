@@ -72,7 +72,7 @@ export default function Footer({ variant = "app" }) {
               border: "1px solid rgba(255, 152, 47, 0.3)",
             }}
           >
-            Phase 1 · Core
+             VPCM         · Core
           </span>
           <span>© 2026 VPCM. All rights reserved.</span>
         </div>

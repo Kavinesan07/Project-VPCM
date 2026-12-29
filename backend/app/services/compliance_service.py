@@ -383,11 +383,15 @@ def reinstate_vendor(
     if vendor is None:
         raise AppError(status_code=404, code="NOT_FOUND", message="Vendor not found.")
 
-    if vendor.status not in {VendorStatus.SUSPENDED.value, VendorStatus.RESTRICTED.value}:
+    if vendor.status not in {
+        VendorStatus.SUSPENDED.value,
+        VendorStatus.RESTRICTED.value,
+        VendorStatus.APPROVED.value,
+    }:
         raise AppError(
             status_code=409,
             code="INVALID_TRANSITION",
-            message=f"Cannot reinstate vendor from status {vendor.status}.",
+            message=f"Cannot activate or reinstate vendor from status {vendor.status}.",
         )
 
     if not _all_mandatory_docs_valid(db, vendor.id):

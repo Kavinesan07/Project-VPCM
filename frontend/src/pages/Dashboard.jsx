@@ -90,7 +90,7 @@ export default function Dashboard() {
             <div>
               <span className="badge rounded-pill bg-app border border-secondary-subtle text-accent px-3 py-2 mb-3 d-inline-flex align-items-center gap-2">
                 <span className="pulse-dot rounded-circle d-inline-block"></span>
-                ACTIVE SESSION · PHASE 2
+                ACTIVE SESSION · PHASE 
               </span>
               <h2 className="fw-bold mb-1">
                 Welcome back,{" "}

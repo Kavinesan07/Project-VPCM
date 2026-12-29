@@ -12,6 +12,7 @@ const QUEUE_FILTERS = [
   "PENDING_COMPLIANCE_DECISION",
   "NEEDS_CORRECTION",
   "ACTIVE",
+  "APPROVED",
   "RESTRICTED",
   "SUSPENDED",
   "ALL",
@@ -716,14 +717,16 @@ export default function VerificationQueue() {
                               Suspend Vendor
                             </button>
                           )}
-                          {["RESTRICTED", "SUSPENDED"].includes(selected.status) && (
+                          {["RESTRICTED", "SUSPENDED", "APPROVED"].includes(selected.status) && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => handleComplianceStatusAction("reinstate")}
                               className="btn btn-outline-success rounded-pill px-3"
                             >
-                              Reinstate Vendor
+                              {selected.status === "APPROVED"
+                                ? "Activate Vendor (ACTIVE)"
+                                : "Reinstate Vendor"}
                             </button>
                           )}
                         </div>

@@ -211,7 +211,7 @@ def acknowledge_purchase_order(
     db: Session, vendor_user: User, po_id: int
 ) -> PurchaseOrderOut:
     vendor_id, member_role = resolve_vendor_context(db, vendor_user)
-    po, _ = _get_po_or_404(db, po_id)
+    po, req = _get_po_or_404(db, po_id)
     if not vendor_id or po.vendor_id != vendor_id:
         raise AppError(status_code=404, code="NOT_FOUND", message="Purchase order not found.")
     if member_role != VendorMemberRole.OWNER.value:
@@ -230,6 +230,19 @@ def acknowledge_purchase_order(
     po.status = PurchaseOrderStatus.ACKNOWLEDGED.value
     po.acknowledged_at = now
     po.acknowledged_by = vendor_user.id
+
+    ack_recipients = {req.created_by}
+    if po.receiving_officer_id:
+        ack_recipients.add(po.receiving_officer_id)
+    notify_users(
+        db,
+        user_ids=sorted(ack_recipients),
+        event_type="PO_ACKNOWLEDGED",
+        title="Purchase Order Acknowledged",
+        message=f"Vendor acknowledged {po.po_number} ({req.title}). Ready for delivery.",
+        entity_type="PURCHASE_ORDER",
+        entity_id=po.id,
+    )
 
     db.add(
         AuditLog(
@@ -492,6 +505,17 @@ async def record_po_receipt(
                 entity_type="PURCHASE_ORDER",
                 entity_id=po.id,
             )
+
+        receiver_label = receiver.full_name or receiver.email
+        notify_users(
+            db,
+            user_ids=[req.created_by],
+            event_type="PO_RECEIPT_RECORDED",
+            title="Delivery Receipt Recorded",
+            message=f"{receiver_label} recorded delivery {note_clean} on {po.po_number} (Status: {po.status}).",
+            entity_type="PURCHASE_ORDER",
+            entity_id=po.id,
+        )
 
         db.add(
             AuditLog(

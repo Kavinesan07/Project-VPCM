@@ -26,9 +26,16 @@ class QuotationScoresUpdateRequest(StrictRequestModel):
     scores: list[ManualScoreItem] = Field(..., min_length=1)
 
 
+# ----------------------------------------------- Routes: GET /api/v1/evaluators [READ]
+class EvaluatorOptionOut(ORMResponseModel):
+    id: int
+    full_name: str | None = None
+    email: str
+
+
 # ----------------------------------------------- Routes: PUT /api/v1/requirements/{requirement_id}/evaluators [UPDATE]
 class AssignEvaluatorsRequest(StrictRequestModel):
-    evaluator_ids: list[int] = Field(..., min_length=2, max_length=3)
+    evaluator_ids: list[int] = Field(..., min_length=0, max_length=5)
 
     @field_validator("evaluator_ids")
     @classmethod

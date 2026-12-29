@@ -309,7 +309,24 @@ def test_tie_break_prefers_lower_price_and_additional_conflict_invalidates_score
         f"/api/v1/requirements/{req_id}/evaluations/summary", headers=_auth(proc_tok)
     ).json()
     assert len(after_conf["declarations"]) == 3
-    assert any("non-conflicted evaluator(s)" in w for w in after_conf["warnings"])
+    v1_rank = next(r for r in after_conf["rankings"] if r["vendor_id"] == v1.id)
+    assert v1_rank["non_conflicted_evaluator_count"] == 1
+
+    # If the remaining evaluator also declares conflict, 0 non-conflicted warning fires
+    client.post(
+        f"/api/v1/requirements/{req_id}/conflict-declarations",
+        headers=_auth(e2_tok),
+        json={
+            "has_conflict": True,
+            "conflicted_vendor_ids": [v1.id],
+            "statement_confirmed": True,
+            "notes": "Second evaluator also declares conflict with Vendor 1.",
+        },
+    )
+    after_zero = client.get(
+        f"/api/v1/requirements/{req_id}/evaluations/summary", headers=_auth(proc_tok)
+    ).json()
+    assert any("0 non-conflicted evaluators" in w for w in after_zero["warnings"])
 
 
 def test_admin_user_filters_and_category_tolerance_patch(
