@@ -546,3 +546,22 @@ def test_profile_and_bank_change_requests_and_unmasked_audit(
     )
     assert cmp_res.status_code == 200
     assert len(cmp_res.json()["differences"]) >= 1
+
+
+def test_compliance_manager_activates_direct_approved_vendor(
+    client: TestClient, db: Session
+) -> None:
+    vid, _, ver_tok = _onboard_vendor_to_under_verification(client, db, "700007")
+    _, cm_tok = _mk_user(db, "cm7@vpcm.com", UserRole.COMPLIANCE_MANAGER)
+
+    direct = client.post(f"/api/v1/vendors/{vid}/approve", headers=_auth(ver_tok))
+    assert direct.status_code == 200
+    assert direct.json()["status"] == VendorStatus.APPROVED.value
+
+    act = client.post(
+        f"/api/v1/vendors/{vid}/reinstate",
+        headers=_auth(cm_tok),
+        json={"reason": "Compliance review completed; activating approved vendor."},
+    )
+    assert act.status_code == 200, act.text
+    assert act.json()["status"] == VendorStatus.ACTIVE.value

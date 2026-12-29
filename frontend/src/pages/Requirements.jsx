@@ -46,11 +46,12 @@ export default function Requirements() {
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [approvedVendors, setApprovedVendors] = useState([]);
+  const [availableEvaluators, setAvailableEvaluators] = useState([]);
   const [selected, setSelected] = useState(null);
   const [quotationsState, setQuotationsState] = useState(null);
   const [evalSummary, setEvalSummary] = useState(null);
   const [declarationRequired, setDeclarationRequired] = useState(false);
-  const [panelIdsInput, setPanelIdsInput] = useState("");
+  const [selectedPanelIds, setSelectedPanelIds] = useState([]);
   const [addEvalIdInput, setAddEvalIdInput] = useState("");
   const [declForm, setDeclForm] = useState({
     has_conflict: false,
@@ -91,14 +92,16 @@ export default function Requirements() {
       apiRequest("/requirements?page=1&page_size=50"),
       apiRequest("/categories"),
       isOfficer ? apiRequest("/vendors?page=1&page_size=100") : Promise.resolve({ items: [] }),
+      isOfficer ? apiRequest("/evaluators").catch(() => []) : Promise.resolve([]),
     ])
-      .then(([reqRes, catRes, venRes]) => {
+      .then(([reqRes, catRes, venRes, evalRes]) => {
         if (!active) return;
         setItems(reqRes.items || []);
         setCategories(catRes || []);
         setApprovedVendors(
           (venRes.items || []).filter((v) => ["ACTIVE", "APPROVED"].includes(v.status))
         );
+        setAvailableEvaluators(Array.isArray(evalRes) ? evalRes : []);
       })
       .catch((err) => {
         if (active) setError(toErrorState(err, "Failed to load data."));
@@ -147,7 +150,7 @@ export default function Requirements() {
       try {
         const sum = await apiRequest(`/requirements/${reqId}/evaluations/summary`);
         setEvalSummary(sum);
-        setPanelIdsInput((sum?.evaluators || []).map((e) => e.evaluator_id).join(", "));
+        setSelectedPanelIds((sum?.evaluators || []).map((e) => e.evaluator_id));
       } catch {
         setEvalSummary(null);
       }
@@ -441,13 +444,16 @@ export default function Requirements() {
     }
   };
 
-  const handleAssignPanel = async (e) => {
-    e.preventDefault();
+  const togglePanelEvaluator = (evaluatorId) => {
+    setSelectedPanelIds((prev) =>
+      prev.includes(evaluatorId) ? prev.filter((id) => id !== evaluatorId) : [...prev, evaluatorId]
+    );
+  };
+
+  const handleAssignPanel = async (e, overrideIds = null) => {
+    if (e) e.preventDefault();
     if (!selected) return;
-    const ids = panelIdsInput
-      .split(",")
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isInteger(n) && n > 0);
+    const ids = overrideIds !== null ? overrideIds : selectedPanelIds;
     setBusy(true);
     setError("");
     setSuccess("");
@@ -457,9 +463,13 @@ export default function Requirements() {
         body: JSON.stringify({ evaluator_ids: ids }),
       });
       await openDetail(selected.id);
-      setSuccess("Evaluation panel assigned.");
+      setSuccess(
+        ids.length === 0
+          ? "Evaluation panel cleared (you can score quotations directly)."
+          : `Evaluation panel updated (${ids.length} evaluator${ids.length === 1 ? "" : "s"} assigned).`
+      );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to assign evaluation panel.");
+      setError(toErrorState(err, "Failed to assign evaluation panel."));
     } finally {
       setBusy(false);
     }
@@ -540,9 +550,13 @@ export default function Requirements() {
       <div className="container-fluid px-0">
         <div className="surface-card rounded-4 p-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
           <div>
-            <h3 className="fw-bold mb-1">Purchase Requirements</h3>
+            <h3 className="fw-bold mb-1">
+              {isEvaluator ? "Evaluation Workspace" : "Purchase Requirements"}
+            </h3>
             <p className="text-secondary small mb-0">
-              Create drafts, configure weighted evaluation criteria, invite approved vendors, and manage sealed bids.
+              {isEvaluator
+                ? "Review assigned requirements, file conflict declarations, score quotations, and submit evaluations."
+                : "Create drafts, configure weighted evaluation criteria, invite approved vendors, and manage sealed bids."}
             </p>
           </div>
           <div className="d-flex gap-2">
@@ -555,13 +569,15 @@ export default function Requirements() {
                 Back to List
               </button>
             )}
-            <button
-              type="button"
-              onClick={openCreate}
-              className="btn accent-btn rounded-pill px-4"
-            >
-              + New Requirement
-            </button>
+            {isOfficer && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="btn accent-btn rounded-pill px-4"
+              >
+                + New Requirement
+              </button>
+            )}
           </div>
         </div>
 
@@ -1379,42 +1395,116 @@ export default function Requirements() {
             <div className="col-lg-5">
               {evalSummary && (
                 <div className="surface-card rounded-4 p-4 mb-4">
-                  <h5 className="fw-bold text-accent mb-3">
-                    Evaluation Panel ({evalSummary.evaluators?.length || 0})
-                  </h5>
+                  <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <h5 className="fw-bold text-accent mb-0">
+                      Evaluation Panel ({evalSummary.evaluators?.length || 0} assigned)
+                    </h5>
+                    {isOfficer && (
+                      <span className="badge rounded-pill bg-app border border-secondary-subtle text-secondary">
+                        Available Evaluators: {availableEvaluators.filter((ev) => ev.id !== user?.id).length}
+                      </span>
+                    )}
+                  </div>
+                  {isOfficer && (
+                    <p className="small text-secondary mb-3">
+                      Optional: choose <strong>0 (None — you score directly)</strong>,{" "}
+                      <strong>1</strong>, or <strong>2+</strong> evaluators.
+                    </p>
+                  )}
                   {evalSummary.warnings?.map((w, idx) => (
                     <div key={idx} className="alert alert-warning small py-2 mb-2">
                       {w}
                     </div>
                   ))}
                   {isOfficer && selected.status === "DRAFT" && (
-                    <form onSubmit={handleAssignPanel} className="input-group input-group-sm mb-3">
-                      <input
-                        className="form-control"
-                        placeholder="Evaluator User IDs (2-3, e.g. 5, 6)"
-                        value={panelIdsInput}
-                        onChange={(e) => setPanelIdsInput(e.target.value)}
-                      />
-                      <button type="submit" disabled={busy} className="btn accent-btn">
-                        Set Panel
-                      </button>
+                    <form onSubmit={handleAssignPanel} className="mb-3">
+                      {availableEvaluators.filter((ev) => ev.id !== user?.id).length === 0 ? (
+                        <div className="small text-secondary mb-2">
+                          No active Evaluator accounts available. You can leave the panel empty and score directly.
+                        </div>
+                      ) : (
+                        <div className="d-flex flex-column gap-2 mb-3">
+                          {availableEvaluators
+                            .filter((ev) => ev.id !== user?.id)
+                            .map((ev) => {
+                              const checked = selectedPanelIds.includes(ev.id);
+                              return (
+                                <label
+                                  key={ev.id}
+                                  style={{ cursor: "pointer" }}
+                                  className={`p-2 px-3 rounded-3 bg-app border d-flex align-items-center gap-2 small ${
+                                    checked ? "border-warning" : "border-secondary-subtle"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="form-check-input mt-0"
+                                    checked={checked}
+                                    onChange={() => togglePanelEvaluator(ev.id)}
+                                  />
+                                  <div className="flex-grow-1">
+                                    <span className="fw-semibold text-light">
+                                      {ev.full_name || ev.email}
+                                    </span>
+                                    <span className="text-secondary ms-2">({ev.email})</span>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                        </div>
+                      )}
+                      <div className="d-flex flex-wrap gap-2">
+                        <button type="submit" disabled={busy} className="btn btn-sm accent-btn rounded-pill px-3">
+                          Save Panel ({selectedPanelIds.length})
+                        </button>
+                        {selectedPanelIds.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setSelectedPanelIds([]);
+                              handleAssignPanel(null, []);
+                            }}
+                            className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                          >
+                            Clear (None)
+                          </button>
+                        )}
+                      </div>
                     </form>
                   )}
-                  {isOfficer && selected.status === "UNDER_EVALUATION" && (
-                    <form onSubmit={handleAddEvaluator} className="input-group input-group-sm mb-3">
-                      <input
-                        type="number"
-                        min="1"
-                        className="form-control"
-                        placeholder="Add Evaluator User ID"
-                        value={addEvalIdInput}
-                        onChange={(e) => setAddEvalIdInput(e.target.value)}
-                      />
-                      <button type="submit" disabled={busy} className="btn btn-outline-warning">
-                        + Add Evaluator
-                      </button>
-                    </form>
-                  )}
+                  {isOfficer && selected.status === "UNDER_EVALUATION" && (() => {
+                    const unassigned = availableEvaluators.filter(
+                      (ev) =>
+                        ev.id !== user?.id &&
+                        !(evalSummary.evaluators || []).some((a) => a.evaluator_id === ev.id)
+                    );
+                    if (unassigned.length === 0) return null;
+                    return (
+                      <form onSubmit={handleAddEvaluator} className="input-group input-group-sm mb-3">
+                        <select
+                          aria-label="Add Evaluator"
+                          className="form-select"
+                          value={addEvalIdInput}
+                          onChange={(e) => setAddEvalIdInput(e.target.value)}
+                        >
+                          <option value="">Select evaluator to add...</option>
+                          {unassigned.map((ev) => (
+                            <option key={ev.id} value={ev.id}>
+                              {ev.full_name || ev.email} ({ev.email})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={busy || !addEvalIdInput}
+                          className="btn btn-outline-warning"
+                        >
+                          + Add Evaluator
+                        </button>
+                      </form>
+                    );
+                  })()}
                   {(evalSummary.evaluators || []).map((ev) => (
                     <div
                       key={ev.id}
@@ -1450,7 +1540,7 @@ export default function Requirements() {
                   Invited Vendors ({selected.invitations?.length || 0})
                 </h5>
 
-                {["DRAFT", "PUBLISHED"].includes(selected.status) && (
+                {isOfficer && ["DRAFT", "PUBLISHED"].includes(selected.status) && (
                   <div className="input-group input-group-sm mb-3">
                     <select
                       className="form-select"
@@ -1482,7 +1572,7 @@ export default function Requirements() {
                       className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle d-flex align-items-center justify-content-between small"
                     >
                       <span>{inv.vendor_name}</span>
-                      {selected.status === "DRAFT" && (
+                      {isOfficer && selected.status === "DRAFT" && (
                         <button
                           type="button"
                           onClick={() => handleRemoveInvite(inv.id)}

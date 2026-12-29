@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api";
 import { useAuth } from "../context/useAuth";
@@ -49,6 +49,32 @@ function resolveNotificationRoute(notif, role) {
   }
 }
 
+function getNotifMeta(eventType) {
+  const ev = (eventType || "").toUpperCase();
+  if (ev.includes("REJECT") || ev.includes("DISCREPANCY") || ev.includes("SUSPEND") || ev.includes("CANCEL")) {
+    return { icon: "exclamation-triangle-fill", tone: "danger" };
+  }
+  if (ev.includes("APPROVED") || ev.includes("COMPLETED") || ev.includes("REINSTATED")) {
+    return { icon: "check-circle-fill", tone: "success" };
+  }
+  if (ev.includes("EVALUATION") || ev.includes("CONFLICT")) {
+    return { icon: "clipboard2-check-fill", tone: "warning" };
+  }
+  if (ev.includes("PO_") || ev.includes("RECEIPT")) {
+    return { icon: "box-seam-fill", tone: "info" };
+  }
+  return { icon: "bell-fill", tone: "accent" };
+}
+
+function formatNotifTime(iso) {
+  if (!iso) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return "Just now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
 export default function Sidebar({ children }) {
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
@@ -57,13 +83,24 @@ export default function Sidebar({ children }) {
   // Notifications bell state (polls every 60s)
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState("ALL"); // ALL | UNREAD
   const [notifications, setNotifications] = useState([]);
+  const notifWrapRef = useRef(null);
 
   // Verification / forced password change state
   const [verifyToken, setVerifyToken] = useState("");
   const [pwForm, setPwForm] = useState({ current_password: "", new_password: "" });
   const [bannerMsg, setBannerMsg] = useState("");
   const [bannerErr, setBannerErr] = useState("");
+
+  useEffect(() => {
+    if (!bannerMsg && !bannerErr) return undefined;
+    const timer = window.setTimeout(() => {
+      setBannerMsg("");
+      setBannerErr("");
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [bannerErr, bannerMsg]);
 
   const links = rolePages[user?.role] || rolePages.VENDOR;
   const displayName = user?.full_name || user?.email || "VPCM User";
@@ -105,6 +142,17 @@ export default function Sidebar({ children }) {
       window.clearInterval(timer);
     };
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    const handleOutside = (e) => {
+      if (notifWrapRef.current && !notifWrapRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [notifOpen]);
 
   const toggleNotifications = async () => {
     const next = !notifOpen;
@@ -204,7 +252,7 @@ export default function Sidebar({ children }) {
     <div className="vpcm-sidebar d-flex flex-column justify-content-between min-vh-100 p-3">
       <div>
         <div className="d-flex align-items-center justify-content-between px-2 py-2 mb-4">
-          <BrandLogo showText subtitle="Phase 2 · Compliance" iconSize={22} />
+          <BrandLogo showText subtitle="Phase  · Compliance" iconSize={22} />
 
           <button
             type="button"
@@ -308,95 +356,149 @@ export default function Sidebar({ children }) {
             </span>
           </div>
 
-          <div className="d-flex align-items-center gap-2">
-            <div className="position-relative">
+          <div className="d-flex align-items-center gap-3">
+            <div className="position-relative" ref={notifWrapRef}>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary position-relative"
+                className={`btn btn-sm vpcm-bell-btn position-relative d-flex align-items-center gap-2 rounded-pill px-3 py-2 ${
+                  unreadCount > 0 ? "has-unread" : ""
+                }`}
                 onClick={toggleNotifications}
                 aria-label="Notifications"
               >
-                <i className="bi bi-bell"></i>
+                <i className={`bi bi-bell${unreadCount > 0 ? "-fill text-accent" : ""}`}></i>
                 {unreadCount > 0 && (
-                  <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
-                    {unreadCount}
-                  </span>
+                  <span className="vpcm-bell-badge">{unreadCount > 99 ? "99+" : unreadCount}</span>
                 )}
               </button>
 
-              {notifOpen && (
-                <div
-                  className="surface-card border border-secondary-subtle rounded-4 p-3 shadow-lg position-absolute end-0 mt-2"
-                  style={{ width: 340, maxHeight: 380, overflowY: "auto", zIndex: 1060 }}
-                >
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <span className="fw-bold small text-accent">Notifications</span>
-                    <button
-                      type="button"
-                      onClick={handleMarkAllRead}
-                      className="btn btn-link btn-sm text-secondary p-0 text-decoration-none"
-                    >
-                      Mark all read
-                    </button>
-                  </div>
-                  {notifications.length === 0 ? (
-                    <div className="text-secondary small py-2">No notifications.</div>
-                  ) : (
-                    <div className="d-flex flex-column gap-2">
-                      {notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => handleOpenNotification(n)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              handleOpenNotification(n);
-                            }
-                          }}
-                          className={`p-2 rounded-3 border vpcm-notif-item ${
-                            n.is_read
-                              ? "border-secondary-subtle bg-app"
-                              : "border-warning bg-app"
-                          }`}
-                        >
-                          <div className="d-flex justify-content-between align-items-start gap-2">
-                            <div className="fw-semibold small">{n.title}</div>
-                            <div className="d-flex align-items-center gap-2 flex-shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenNotification(n);
-                                }}
-                                className="btn btn-link btn-sm p-0 text-info text-decoration-none"
-                                style={{ fontSize: 12 }}
-                              >
-                                Open <i className="bi bi-arrow-right-short"></i>
-                              </button>
-                              {!n.is_read && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleMarkRead(n.id);
-                                  }}
-                                  className="btn btn-link btn-sm p-0 text-accent text-decoration-none"
-                                  style={{ fontSize: 12 }}
-                                >
-                                  Read
-                                </button>
-                              )}
+              {notifOpen && (() => {
+                const visibleNotifs =
+                  notifTab === "UNREAD" ? notifications.filter((n) => !n.is_read) : notifications;
+                return (
+                  <div className="vpcm-notif-popover position-absolute end-0 mt-2">
+                    <div className="vpcm-notif-header">
+                      <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div className="d-flex align-items-center gap-2">
+                          <span className="vpcm-notif-header-icon">
+                            <i className="bi bi-bell-fill"></i>
+                          </span>
+                          <div>
+                            <div className="fw-bold text-light small lh-sm">Notifications</div>
+                            <div className="text-secondary" style={{ fontSize: 11 }}>
+                              {unreadCount > 0 ? `${unreadCount} unread updates` : "All caught up"}
                             </div>
                           </div>
-                          <div className="text-secondary small">{n.message}</div>
                         </div>
-                      ))}
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllRead}
+                            className="btn btn-sm vpcm-notif-markall rounded-pill px-2 py-1"
+                          >
+                            <i className="bi bi-check2-all me-1"></i>
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="d-flex gap-1">
+                        {[
+                          { id: "ALL", label: `All (${notifications.length})` },
+                          { id: "UNREAD", label: `Unread (${unreadCount})` },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setNotifTab(t.id)}
+                            className={`btn btn-sm rounded-pill px-3 py-1 vpcm-notif-tab ${
+                              notifTab === t.id ? "active" : ""
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  )}
-                </div>
-              )}
+
+                    <div className="vpcm-notif-body">
+                      {visibleNotifs.length === 0 ? (
+                        <div className="text-center py-4 px-3">
+                          <i className="bi bi-inbox fs-3 text-secondary d-block mb-1"></i>
+                          <div className="text-secondary small">
+                            {notifTab === "UNREAD"
+                              ? "No unread notifications."
+                              : "No notifications yet."}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="d-flex flex-column gap-2">
+                          {visibleNotifs.map((n) => {
+                            const meta = getNotifMeta(n.event_type);
+                            return (
+                              <div
+                                key={n.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => handleOpenNotification(n)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    handleOpenNotification(n);
+                                  }
+                                }}
+                                className={`vpcm-notif-card ${n.is_read ? "is-read" : "is-unread"} tone-${meta.tone}`}
+                              >
+                                <div className={`vpcm-notif-icon tone-${meta.tone}`}>
+                                  <i className={`bi bi-${meta.icon}`}></i>
+                                </div>
+                                <div className="flex-grow-1 min-w-0">
+                                  <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                    <span className="fw-semibold text-light small text-truncate">
+                                      {n.title}
+                                    </span>
+                                    <span
+                                      className="text-secondary flex-shrink-0"
+                                      style={{ fontSize: 11 }}
+                                    >
+                                      {formatNotifTime(n.created_at)}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className="text-secondary mb-2 lh-sm"
+                                    style={{ fontSize: 12 }}
+                                  >
+                                    {n.message}
+                                  </p>
+                                  <div className="d-flex align-items-center justify-content-between">
+                                    <span className="vpcm-notif-open-pill">
+                                      View details <i className="bi bi-arrow-right-short"></i>
+                                    </span>
+                                    {!n.is_read && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleMarkRead(n.id);
+                                        }}
+                                        className="btn btn-link btn-sm p-0 text-accent text-decoration-none"
+                                        style={{ fontSize: 11 }}
+                                      >
+                                        <i className="bi bi-check2 me-1"></i>Mark read
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {!n.is_read && <span className="vpcm-notif-dot" />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <span className="badge rounded-pill surface-card text-accent px-3 py-2">

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from "react";
 
+const AUTO_CLOSE_MS = 7000;
+
 function normalizeError(error) {
   if (!error) return null;
   if (typeof error === "string") {
@@ -14,25 +16,52 @@ function normalizeError(error) {
 }
 
 export default function PageAlert({ error, success, onDismissError, onDismissSuccess }) {
-  const errRef = useRef(null);
+  const wrapRef = useRef(null);
+  const dismissErrRef = useRef(onDismissError);
+  const dismissSuccRef = useRef(onDismissSuccess);
+
+  useEffect(() => {
+    dismissErrRef.current = onDismissError;
+  }, [onDismissError]);
+
+  useEffect(() => {
+    dismissSuccRef.current = onDismissSuccess;
+  }, [onDismissSuccess]);
+
   const normErr = normalizeError(error);
 
   useEffect(() => {
-    if (!error) return;
+    if (!error && !success) return;
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
-    errRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    wrapRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [error, success]);
+
+  useEffect(() => {
+    if (!error) return undefined;
+    const timer = window.setTimeout(() => {
+      dismissErrRef.current?.();
+    }, AUTO_CLOSE_MS);
+    return () => window.clearTimeout(timer);
   }, [error]);
+
+  useEffect(() => {
+    if (!success) return undefined;
+    const timer = window.setTimeout(() => {
+      dismissSuccRef.current?.();
+    }, AUTO_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [success]);
 
   if (!normErr && !success) return null;
 
   return (
-    <>
+    <div ref={wrapRef} className="vpcm-alert-floating">
       {normErr && (
         <div
-          ref={errRef}
-          className="alert alert-danger d-flex align-items-start justify-content-between gap-3 mb-3"
+          key={`err-${normErr.code}-${normErr.message}`}
+          className="alert alert-danger vpcm-alert-toast d-flex align-items-start justify-content-between gap-3 mb-2"
           role="alert"
         >
           <div className="d-flex align-items-start gap-2 flex-grow-1">
@@ -69,12 +98,14 @@ export default function PageAlert({ error, success, onDismissError, onDismissSuc
               aria-label="Close error"
             />
           )}
+          <div className="vpcm-alert-timer vpcm-alert-timer-danger" />
         </div>
       )}
 
       {success && (
         <div
-          className="alert alert-success d-flex align-items-center justify-content-between gap-3 mb-3"
+          key={`succ-${success}`}
+          className="alert alert-success vpcm-alert-toast d-flex align-items-center justify-content-between gap-3 mb-2"
           role="status"
         >
           <div className="d-flex align-items-center gap-2">
@@ -89,8 +120,9 @@ export default function PageAlert({ error, success, onDismissError, onDismissSuc
               aria-label="Close message"
             />
           )}
+          <div className="vpcm-alert-timer vpcm-alert-timer-success" />
         </div>
       )}
-    </>
+    </div>
   );
 }

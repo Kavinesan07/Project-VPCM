@@ -29,6 +29,7 @@ from app.schemas.purchase import (
     EvaluationSubmissionOut,
     EvaluationSummaryOut,
     EvaluatorAssignmentOut,
+    EvaluatorOptionOut,
     PaginatedPurchaseOrdersOut,
     PaginatedPurchasesOut,
     PODiscrepancyCreateRequest,
@@ -53,6 +54,15 @@ from app.services import purchase_service, receiving_service
 router = APIRouter(tags=["Evaluation, Approvals & Purchase Orders"])
 
 _RECEIPT_ITEMS_ADAPTER = TypeAdapter(list[POReceiptItemInput])
+
+
+# ------------------------ [READ] Route: GET /api/v1/evaluators | Service: purchase_service.list_available_evaluators | Schemas: EvaluatorOptionOut
+@router.get("/evaluators", response_model=list[EvaluatorOptionOut])
+def list_available_evaluators(
+    _: User = Depends(require_roles(UserRole.PROCUREMENT_OFFICER, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> list[EvaluatorOptionOut]:
+    return purchase_service.list_available_evaluators(db)
 
 
 # ------------------------ [READ] Route: GET /api/v1/requirements/{requirement_id}/evaluators | Service: purchase_service.list_evaluators

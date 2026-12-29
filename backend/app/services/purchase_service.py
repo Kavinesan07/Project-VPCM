@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import now_utc
@@ -39,7 +39,9 @@ from app.dbmodel.models import (
     Requirement,
     RequirementEvaluator,
     RequirementItem,
+    Role,
     User,
+    UserRoleLink,
     Vendor,
     VendorPerformance,
 )
@@ -53,6 +55,7 @@ from app.schemas.purchase import (
     EvaluationSubmissionOut,
     EvaluationSummaryOut,
     EvaluatorAssignmentOut,
+    EvaluatorOptionOut,
     PODiscrepancyOut,
     POReceiptItemOut,
     POReceiptOut,
@@ -383,6 +386,29 @@ def _build_evaluator_assignments(
     return out
 
 
+# ------------------------- Used by routes: GET /api/v1/evaluators (purchases.py) [READ]
+def list_available_evaluators(db: Session) -> list[EvaluatorOptionOut]:
+    linked_user_ids = (
+        select(UserRoleLink.user_id)
+        .join(Role, Role.id == UserRoleLink.role_id)
+        .where(Role.name == UserRole.EVALUATOR.value)
+    )
+    users = list(
+        db.scalars(
+            select(User)
+            .where(
+                User.is_active,
+                or_(
+                    User.role == UserRole.EVALUATOR.value,
+                    User.id.in_(linked_user_ids),
+                ),
+            )
+            .order_by(User.full_name.asc(), User.id.asc())
+        ).all()
+    )
+    return [EvaluatorOptionOut.model_validate(u) for u in users]
+
+
 # ------------------------- Used by routes: GET /api/v1/requirements/{requirement_id}/evaluators (purchases.py) [READ]
 def list_evaluators(
     db: Session, viewer: User, requirement_id: int
@@ -461,15 +487,16 @@ def assign_evaluators(
         )
     db.flush()
 
-    notify_users(
-        db,
-        user_ids=payload.evaluator_ids,
-        event_type="EVALUATION_ASSIGNED",
-        title="Assigned to evaluation panel",
-        message=f"You have been assigned to the evaluation panel for '{req.title}'.",
-        entity_type="REQUIREMENT",
-        entity_id=req.id,
-    )
+    if payload.evaluator_ids:
+        notify_users(
+            db,
+            user_ids=payload.evaluator_ids,
+            event_type="EVALUATION_ASSIGNED",
+            title="Assigned to evaluation panel",
+            message=f"You have been assigned to the evaluation panel for '{req.title}'.",
+            entity_type="REQUIREMENT",
+            entity_id=req.id,
+        )
     db.add(
         AuditLog(
             actor_id=officer.id,
@@ -675,6 +702,17 @@ def file_conflict_declaration(
         db.flush()
         recalculate_requirement_scores(db, req.id)
 
+    if decl.has_conflict:
+        notify_users(
+            db,
+            user_ids=[req.created_by],
+            event_type="CONFLICT_DECLARED",
+            title="Conflict of Interest Declared",
+            message=f"{evaluator.full_name or evaluator.email} declared a conflict on '{req.title}'.",
+            entity_type="REQUIREMENT",
+            entity_id=req.id,
+        )
+
     db.add(
         AuditLog(
             actor_id=evaluator.id,
@@ -793,6 +831,39 @@ def submit_evaluation(
     db.add(sub)
     db.flush()
     recalculate_requirement_scores(db, req.id)
+
+    total_panel = (
+        db.scalar(
+            select(func.count())
+            .select_from(RequirementEvaluator)
+            .where(RequirementEvaluator.requirement_id == req.id)
+        )
+        or 0
+    )
+    submitted_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(EvaluationSubmission)
+            .where(EvaluationSubmission.requirement_id == req.id)
+        )
+        or 0
+    )
+    evaluator_label = evaluator.full_name or evaluator.email
+    all_done = total_panel > 0 and submitted_count >= total_panel
+    notify_users(
+        db,
+        user_ids=[req.created_by],
+        event_type="EVALUATION_COMPLETED" if all_done else "EVALUATION_SUBMITTED",
+        title="All Evaluations Completed" if all_done else "Evaluation Submitted",
+        message=(
+            f"{evaluator_label} submitted final scores ({submitted_count}/{total_panel}) for '{req.title}'. Ready to recommend!"
+            if all_done
+            else f"{evaluator_label} submitted evaluation scores ({submitted_count}/{total_panel}) for '{req.title}'."
+        ),
+        entity_type="REQUIREMENT",
+        entity_id=req.id,
+    )
+
     db.add(
         AuditLog(
             actor_id=evaluator.id,
@@ -861,10 +932,10 @@ def get_evaluation_summary(
             non_conf_evals = {
                 eid for eid in eval_ids if q.vendor_id not in conflicts_map.get(eid, set())
             }
-            if len(non_conf_evals) < 2:
+            if len(non_conf_evals) < 1:
                 insufficient_eval_quotes = True
                 warnings.append(
-                    f"Quotation #{q.id} ({v.legal_name if v else q.vendor_id}) has only {len(non_conf_evals)} non-conflicted evaluator(s); add another evaluator."
+                    f"Quotation #{q.id} ({v.legal_name if v else q.vendor_id}) has 0 non-conflicted evaluators; add an unconflicted evaluator."
                 )
             scored_evals = 0
             for eid in non_conf_evals & submitted_eval_ids:
@@ -1185,13 +1256,6 @@ def recommend_quotation(
         ).all()
     )
 
-    if any(qt.weighted_total is None for qt in submitted_quotes):
-        raise AppError(
-            status_code=409,
-            code="INVALID_TRANSITION",
-            message="All submitted quotations must be fully scored before recommending.",
-        )
-
     if panel_evaluators:
         conflicts_by_eval = {
             eid: get_evaluator_conflicts(db, req.id, eid)[1] for eid in panel_evaluators
@@ -1200,12 +1264,19 @@ def recommend_quotation(
             non_conf_count = sum(
                 1 for eid in panel_evaluators if qt.vendor_id not in conflicts_by_eval[eid]
             )
-            if non_conf_count < 2:
+            if non_conf_count < 1:
                 raise AppError(
                     status_code=409,
                     code="INSUFFICIENT_EVALUATORS",
-                    message="Each submitted quotation requires at least 2 non-conflicted evaluators before recommending.",
+                    message="Each submitted quotation requires at least 1 non-conflicted evaluator before recommending.",
                 )
+
+    if any(qt.weighted_total is None for qt in submitted_quotes):
+        raise AppError(
+            status_code=409,
+            code="INVALID_TRANSITION",
+            message="All submitted quotations must be fully scored before recommending.",
+        )
 
     rejected_qids = set(
         db.scalars(
@@ -1494,6 +1565,23 @@ def approve_purchase(
         purchase.decided_at = now_utc()
         req.status = RequirementStatus.APPROVED.value
 
+    approver_label = approver.full_name or approver.email
+    proc_recipients = sorted({req.created_by, purchase.recommended_by})
+    fully_approved = purchase.status == PurchaseStatus.APPROVED.value
+    notify_users(
+        db,
+        user_ids=proc_recipients,
+        event_type="PURCHASE_APPROVED" if fully_approved else "PURCHASE_STEP_APPROVED",
+        title="Purchase Approved — Ready for PO" if fully_approved else "Purchase Approval Recorded",
+        message=(
+            f"{approver_label} gave final approval for Purchase #{purchase.id} ({req.title}) ({approved_count}/{purchase.required_approvals}). Ready to issue PO."
+            if fully_approved
+            else f"{approver_label} approved Purchase #{purchase.id} ({req.title}) ({approved_count}/{purchase.required_approvals})."
+        ),
+        entity_type="PURCHASE",
+        entity_id=purchase.id,
+    )
+
     db.add(
         AuditLog(
             actor_id=approver.id,
@@ -1542,6 +1630,17 @@ def reject_purchase(
     purchase.status = PurchaseStatus.REJECTED.value
     purchase.decided_at = now_utc()
     req.status = RequirementStatus.UNDER_EVALUATION.value
+
+    approver_label = approver.full_name or approver.email
+    notify_users(
+        db,
+        user_ids=sorted({req.created_by, purchase.recommended_by}),
+        event_type="PURCHASE_REJECTED",
+        title="Purchase Recommendation Rejected",
+        message=f"{approver_label} rejected Purchase #{purchase.id} ({req.title}): {payload.comment}",
+        entity_type="PURCHASE",
+        entity_id=purchase.id,
+    )
 
     db.add(
         AuditLog(

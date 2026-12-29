@@ -332,24 +332,19 @@ def test_insufficient_evaluators_after_conflict_and_add_evaluator(
     ctx = _setup_closed_panel_req(client, db, monkeypatch, suffix="81002")
     req_id = ctx["req_id"]
 
-    # Two evaluators declare conflict with v1 -> only 1 non-conflicted evaluator left (< 2!)
-    for tok in (ctx["e1_tok"], ctx["e2_tok"]):
+    # All 3 assigned evaluators declare conflict with v1 -> 0 non-conflicted evaluators left!
+    for tok in (ctx["e1_tok"], ctx["e2_tok"], ctx["e3_tok"]):
         client.post(
             f"/api/v1/requirements/{req_id}/conflict-declarations",
             headers=_auth(tok),
             json={"has_conflict": True, "conflicted_vendor_ids": [ctx["v1"].id], "statement_confirmed": True},
         )
-    client.post(
-        f"/api/v1/requirements/{req_id}/conflict-declarations",
-        headers=_auth(ctx["e3_tok"]),
-        json={"has_conflict": False, "conflicted_vendor_ids": [], "statement_confirmed": True},
-    )
 
-    # e3 scores both, e1 & e2 score q2, all submit
+    # e1, e2, e3 score only non-conflicted q2, all submit
     for tok, qids in [
         (ctx["e1_tok"], [ctx["q2"]["id"]]),
         (ctx["e2_tok"], [ctx["q2"]["id"]]),
-        (ctx["e3_tok"], [ctx["q1"]["id"], ctx["q2"]["id"]]),
+        (ctx["e3_tok"], [ctx["q2"]["id"]]),
     ]:
         for qid in qids:
             client.put(
@@ -367,7 +362,7 @@ def test_insufficient_evaluators_after_conflict_and_add_evaluator(
             )
         client.post(f"/api/v1/requirements/{req_id}/evaluations/submit", headers=_auth(tok))
 
-    # Recommendation blocked with INSUFFICIENT_EVALUATORS (409)
+    # Recommendation blocked with INSUFFICIENT_EVALUATORS (409) when 0 non-conflicted evaluators exist
     bad_rec = client.post(
         f"/api/v1/requirements/{req_id}/recommend",
         headers=_auth(ctx["proc_tok"]),
@@ -376,7 +371,7 @@ def test_insufficient_evaluators_after_conflict_and_add_evaluator(
     assert bad_rec.status_code == 409
     assert bad_rec.json()["error"]["code"] == "INSUFFICIENT_EVALUATORS"
 
-    # Owner adds a 4th evaluator to satisfy >= 2 non-conflicted rule
+    # Owner adds a 4th evaluator to satisfy >= 1 non-conflicted rule
     e4, _ = _mk_user(db, "eval4_81002@vpcm.com", UserRole.EVALUATOR)
     added = client.post(
         f"/api/v1/requirements/{req_id}/evaluators",
@@ -575,3 +570,173 @@ def test_concurrent_same_approver_race_lock(
         select(func.count()).select_from(PurchaseApproval).where(PurchaseApproval.purchase_id == pid)
     )
     assert approval_count == 1
+
+
+def test_single_evaluator_and_none_panel_choice(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, proc_tok = _mk_user(db, "proc_single@vpcm.com", UserRole.PROCUREMENT_OFFICER)
+    e1, e1_tok = _mk_user(db, "eval_single@vpcm.com", UserRole.EVALUATOR)
+    v1, v1_tok = _mk_vendor(db, "810091")
+    v2, v2_tok = _mk_vendor(db, "810092")
+    cat = Category(name="Flexible Panel Cat", is_active=True)
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+
+    # Available evaluators endpoint returns active evaluators by name/email
+    avail = client.get("/api/v1/evaluators", headers=_auth(proc_tok))
+    assert avail.status_code == 200
+    assert any(row["id"] == e1.id and row["email"] == e1.email for row in avail.json())
+
+    deadline = datetime.now(UTC) + timedelta(hours=36)
+    req = client.post(
+        "/api/v1/requirements",
+        headers=_auth(proc_tok),
+        json={
+            "title": "Flexible Single Evaluator Requirement",
+            "category_id": cat.id,
+            "description": "Allow procurement officer to pick 0, 1, or 2+ evaluators freely.",
+            "quantity": 5,
+            "unit_of_measure": "EACH",
+            "estimated_unit_price": "100.00",
+            "specifications": "Flexible panel validation requirement spec text.",
+            "delivery_location": "Main Warehouse",
+            "quotation_deadline": deadline.isoformat(),
+            "delivery_target": (deadline.date() + timedelta(days=10)).isoformat(),
+            "criteria": [
+                {"name": "Price", "weight": 60, "criterion_type": "PRICE"},
+                {"name": "Technical", "weight": 40, "criterion_type": "MANUAL"},
+            ],
+        },
+    ).json()
+    req_id = req["id"]
+    mcid = next(c["id"] for c in req["criteria"] if c["criterion_type"] == "MANUAL")
+
+    # Officer can clear panel to 0 evaluators (None)
+    clr = client.put(
+        f"/api/v1/requirements/{req_id}/evaluators",
+        headers=_auth(proc_tok),
+        json={"evaluator_ids": []},
+    )
+    assert clr.status_code == 200
+    assert clr.json() == []
+
+    # Officer can assign exactly 1 evaluator
+    one = client.put(
+        f"/api/v1/requirements/{req_id}/evaluators",
+        headers=_auth(proc_tok),
+        json={"evaluator_ids": [e1.id]},
+    )
+    assert one.status_code == 200
+    assert [row["evaluator_id"] for row in one.json()] == [e1.id]
+
+    inv1 = client.post(
+        f"/api/v1/requirements/{req_id}/invitations",
+        headers=_auth(proc_tok),
+        json={"vendor_id": v1.id},
+    ).json()["id"]
+    inv2 = client.post(
+        f"/api/v1/requirements/{req_id}/invitations",
+        headers=_auth(proc_tok),
+        json={"vendor_id": v2.id},
+    ).json()["id"]
+    client.post(f"/api/v1/requirements/{req_id}/publish", headers=_auth(proc_tok))
+
+    q1 = client.post(
+        f"/api/v1/invitations/{inv1}/quotation",
+        headers=_auth(v1_tok),
+        json={
+            "unit_price": "90.00",
+            "quantity": 5,
+            "lead_time_days": 5,
+            "valid_until": (deadline.date() + timedelta(days=40)).isoformat(),
+            "technical_response": "Primary single-evaluator test bid offer meeting requirements.",
+        },
+    ).json()
+    q2 = client.post(
+        f"/api/v1/invitations/{inv2}/quotation",
+        headers=_auth(v2_tok),
+        json={
+            "unit_price": "110.00",
+            "quantity": 5,
+            "lead_time_days": 7,
+            "valid_until": (deadline.date() + timedelta(days=40)).isoformat(),
+            "technical_response": "Secondary single-evaluator test bid offer meeting requirements.",
+        },
+    ).json()
+    client.post(f"/api/v1/quotations/{q1['id']}/submit", headers=_auth(v1_tok))
+    client.post(f"/api/v1/quotations/{q2['id']}/submit", headers=_auth(v2_tok))
+
+    monkeypatch.setattr(
+        "app.services.quotation_service.now_utc", lambda: deadline + timedelta(minutes=5)
+    )
+    assert (
+        client.post(
+            f"/api/v1/requirements/{req_id}/close-quotations",
+            headers=_auth(proc_tok),
+        ).status_code
+        == 200
+    )
+
+    # Single evaluator declares no conflict, scores both, submits
+    assert (
+        client.post(
+            f"/api/v1/requirements/{req_id}/conflict-declarations",
+            headers=_auth(e1_tok),
+            json={"has_conflict": False, "conflicted_vendor_ids": [], "statement_confirmed": True},
+        ).status_code
+        == 201
+    )
+    for qid in (q1["id"], q2["id"]):
+        assert (
+            client.put(
+                f"/api/v1/requirements/{req_id}/quotations/{qid}/scores",
+                headers=_auth(e1_tok),
+                json={
+                    "scores": [
+                        {
+                            "criterion_id": mcid,
+                            "score": 8,
+                            "justification": "Verified single-evaluator technical submission.",
+                        }
+                    ]
+                },
+            ).status_code
+            == 200
+        )
+    assert (
+        client.post(
+            f"/api/v1/requirements/{req_id}/evaluations/submit",
+            headers=_auth(e1_tok),
+        ).status_code
+        == 200
+    )
+
+    # Officer recommends immediately with just 1 evaluator (no 2-evaluator block)
+    rec = client.post(
+        f"/api/v1/requirements/{req_id}/recommend",
+        headers=_auth(proc_tok),
+        json={"quotation_id": q1["id"]},
+    )
+    assert rec.status_code == 201, rec.text
+    assert rec.json()["status"] == "PENDING_APPROVAL"
+    pid = rec.json()["id"]
+
+    # Approver approves -> Procurement Officer receives completion notifications
+    _, app_tok = _mk_user(
+        db, "app_single@vpcm.com", UserRole.APPROVER, approval_limit=Decimal("50000.00")
+    )
+    app_res = client.post(
+        f"/api/v1/purchases/{pid}/approve",
+        headers=_auth(app_tok),
+        json={"comment": "Approved within budget for single-evaluator flow."},
+    )
+    assert app_res.status_code == 200
+    assert app_res.json()["status"] == "APPROVED"
+
+    proc_notifs = client.get("/api/v1/notifications?unread=false", headers=_auth(proc_tok)).json()
+    events = {n["event_type"] for n in proc_notifs}
+    assert "QUOTATION_SUBMITTED" in events
+    assert "EVALUATION_COMPLETED" in events
+    assert "PURCHASE_APPROVED" in events

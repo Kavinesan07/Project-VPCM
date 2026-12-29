@@ -62,3 +62,37 @@ stateDiagram-v2
     PARTIALLY_RECEIVED --> FULLY_RECEIVED : Final receipt or discrepancy write-off completes items
     FULLY_RECEIVED --> CLOSED : POST /purchase-orders/{id}/close (no open discrepancies; computes VendorPerformance)
 ```
+
+
+
+short note for roles 
+
+
+VENDOR -> Registers, verifies email, submits company/bank KYC + 3 documents.
+
+  
+VERIFICATION_OFFICER -> Verifies documents & recommends approval/correction.
+
+  
+COMPLIANCE_MANAGER -> Gives final ACTIVE approval (also approves bank/profile change requests).
+
+  
+PROCUREMENT_OFFICER -> Creates requirement + weighted criteria, invites ACTIVE vendors, optionally sets panel, publishes.
+
+  
+VENDOR -> Submits sealed quotation (+ optional proof file) before deadline.
+
+  
+EVALUATOR (min 2 if panel assigned) -> Officer closes quotations -> evaluators file Conflict of Interest & score 0–10 (or Officer scores directly if panel is empty).
+
+  
+PROCUREMENT_OFFICER -> Recommends highest weighted_total bid.
+
+  
+APPROVER / SENIOR_FINANCE_APPROVER -> Approves within spend tier (<=100k: 1 approver, 100k–500k: 2 approvers, >500k: 2 approvers + Senior Finance).
+
+  
+PROCUREMENT_OFFICER -> VENDOR -> Officer issues immutable PO-YYYY-NNNNN & assigns Receiver; Vendor acknowledges PO.
+
+  
+RECEIVING_OFFICER -> PROCUREMENT_OFFICER -> Logs delivery receipts & discrepancies; Officer resolves issues, closes PO & rates vendor (with ADMIN managing setup/jobs and AUDITOR monitoring read-only audit_logs + CSV export).
