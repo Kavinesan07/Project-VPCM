@@ -40,6 +40,7 @@ export default function InvitationsQuotations() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [quoteItems, setQuoteItems] = useState([]);
   const [reviseReason, setReviseReason] = useState("");
+  const [showProductInfo, setShowProductInfo] = useState(true);
   const detailRef = useRef(null);
 
   const loadInvitations = async () => {
@@ -278,63 +279,198 @@ export default function InvitationsQuotations() {
           onDismissSuccess={() => setSuccess("")}
         />
 
-        <div className="row g-4">
-          <div className="col-lg-5">
-            <div className="surface-card rounded-4 p-3">
-              <h6 className="fw-bold text-accent mb-3">Invitations ({invitations.length})</h6>
-              {loading ? (
-                <div className="text-center py-4">
-                  <div className="spinner-border spinner-border-sm text-accent" />
-                </div>
-              ) : invitations.length === 0 ? (
-                <p className="text-secondary small mb-0">No invitations received yet.</p>
-              ) : (
-                <div className="d-flex flex-column gap-2">
-                  {invitations.map((inv) => (
+        <div className="surface-card rounded-4 p-4 mb-4">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h5 className="fw-bold text-accent mb-0">
+              <i className="bi bi-envelope-paper me-2"></i>
+              Invited Requirements ({invitations.length})
+            </h5>
+            <span className="small text-secondary">
+              Click any invitation card to slide open full product specs &amp; submit your quote below
+            </span>
+          </div>
+          {loading ? (
+            <div className="text-center py-4">
+              <div className="spinner-border spinner-border-sm text-accent" />
+            </div>
+          ) : invitations.length === 0 ? (
+            <p className="text-secondary small mb-0">No invitations received yet.</p>
+          ) : (
+            <div className="row g-3">
+              {invitations.map((inv) => {
+                const isSelected = selectedInv?.invitation_id === inv.invitation_id;
+                return (
+                  <div className="col-md-6 col-xl-4" key={inv.invitation_id}>
                     <button
-                      key={inv.invitation_id}
                       type="button"
                       onClick={() => openInvitation(inv)}
-                      className={`text-start p-3 rounded-3 border bg-app stat-card ${
-                        selectedInv?.invitation_id === inv.invitation_id
-                          ? "border-warning"
-                          : "border-secondary-subtle"
+                      className={`w-100 h-100 text-start p-3 rounded-4 border bg-app stat-card d-flex flex-column justify-content-between ${
+                        isSelected ? "border-warning" : "border-secondary-subtle"
                       }`}
                     >
-                      <div className="d-flex justify-content-between align-items-center mb-1">
-                        <span className="fw-semibold text-light">{inv.requirement_title}</span>
-                        <StatusBadge status={inv.quotation_status || "NOT_STARTED"} />
+                      <div>
+                        <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                          <span className="fw-bold text-light">{inv.requirement_title}</span>
+                          <StatusBadge status={inv.quotation_status || "NOT_STARTED"} />
+                        </div>
+                        <div className="small text-secondary mb-2">
+                          {inv.category_name && (
+                            <span className="badge bg-dark border border-secondary-subtle text-info me-2">
+                              {inv.category_name}
+                            </span>
+                          )}
+                          Qty: <strong className="text-light">{inv.quantity}</strong> {inv.unit_of_measure}
+                        </div>
+                        {inv.description && (
+                          <p className="small text-secondary mb-2" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                            {inv.description}
+                          </p>
+                        )}
                       </div>
-                      <div className="small text-secondary">
-                        Qty: {inv.quantity} {inv.unit_of_measure} ·{" "}
-                        <span className="text-accent">
+                      <div className="d-flex justify-content-between align-items-center pt-2 border-top border-secondary-subtle small">
+                        <span className="text-accent fw-semibold">
+                          <i className="bi bi-clock me-1"></i>
                           {formatCountdown(inv.quotation_deadline)}
+                        </span>
+                        <span className="text-info fw-semibold">
+                          {isSelected ? "Selected ↓" : "Open Quote ↓"}
                         </span>
                       </div>
                     </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="col-lg-7" ref={detailRef}>
-            {!selectedInv ? (
-              <div className="surface-card rounded-4 p-5 text-center text-secondary">
-                Select an invitation to prepare or view your quotation.
-              </div>
-            ) : (
-              <div className="surface-card rounded-4 p-4">
-                <div className="d-flex justify-content-between align-items-start mb-3">
-                  <div>
-                    <h4 className="fw-bold mb-1">{selectedInv.requirement_title}</h4>
-                    <div className="small text-secondary">
-                      Required: {selectedInv.quantity} {selectedInv.unit_of_measure} · Delivery:{" "}
-                      {selectedInv.delivery_location} · Target: {selectedInv.delivery_target}
-                    </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div ref={detailRef}>
+          {!selectedInv ? (
+            <div className="surface-card rounded-4 p-4 text-center text-secondary">
+              <i className="bi bi-hand-index-thumb me-2 text-accent"></i>
+              Select an invitation above to view product details and prepare your sealed quotation.
+            </div>
+          ) : (
+            <div key={selectedInv.invitation_id} className="surface-card rounded-4 p-4 vpcm-slide-down">
+              <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3 pb-3 border-bottom border-secondary-subtle">
+                <div>
+                  <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <h4 className="fw-bold mb-0">{selectedInv.requirement_title}</h4>
+                    {selectedInv.category_name && (
+                      <span className="badge rounded-pill bg-dark border border-secondary-subtle text-info">
+                        {selectedInv.category_name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="small text-secondary">
+                    Requirement Status: <strong className="text-light">{selectedInv.requirement_status}</strong> · Deadline:{" "}
+                    <span className="text-accent fw-semibold">
+                      {selectedInv.quotation_deadline
+                        ? new Date(selectedInv.quotation_deadline).toLocaleString()
+                        : "—"}
+                    </span>
+                  </div>
+                </div>
+                <div className="d-flex align-items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowProductInfo((v) => !v)}
+                    className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                  >
+                    <i className={`bi bi-chevron-${showProductInfo ? "up" : "down"} me-1`}></i>
+                    {showProductInfo ? "Hide Product Info" : "Show Product Info"}
+                  </button>
                   <StatusBadge status={quotation?.status || "DRAFT"} />
                 </div>
+              </div>
+
+              {/* Quick Summary Strip */}
+              <div className="row g-2 mb-3 small">
+                <div className="col-6 col-md-3">
+                  <div className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle">
+                    <span className="text-secondary d-block" style={{ fontSize: 11 }}>Required Qty</span>
+                    <strong className="text-light">
+                      {selectedInv.quantity ?? "—"} {selectedInv.unit_of_measure || ""}
+                    </strong>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle">
+                    <span className="text-secondary d-block" style={{ fontSize: 11 }}>Est. Budget</span>
+                    <strong className="text-accent">
+                      {selectedInv.estimated_total
+                        ? `${selectedInv.currency} ${Number(selectedInv.estimated_total).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                        : "—"}
+                    </strong>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle">
+                    <span className="text-secondary d-block" style={{ fontSize: 11 }}>Delivery Target</span>
+                    <strong className="text-light">{selectedInv.delivery_target || "—"}</strong>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-2 px-3 rounded-3 bg-app border border-secondary-subtle">
+                    <span className="text-secondary d-block" style={{ fontSize: 11 }}>Delivery Location</span>
+                    <strong className="text-light text-truncate d-block">{selectedInv.delivery_location || "—"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Slide-Down Product & Technical Specs Panel */}
+              {showProductInfo && (
+                <div className="p-3 rounded-4 bg-app border border-secondary-subtle mb-4 small vpcm-slide-down">
+                  <div className="fw-bold text-accent mb-3">
+                    <i className="bi bi-card-text me-2"></i>
+                    Product Description &amp; Technical Specifications
+                  </div>
+                  <div className="row g-3">
+                    <div className="col-md-6">
+                      <div className="text-secondary fw-semibold mb-1">Product Description</div>
+                      <div className="p-3 rounded-3 bg-dark border border-secondary-subtle text-light h-100">
+                        {selectedInv.description || "No description provided."}
+                      </div>
+                    </div>
+                    <div className="col-md-6">
+                      <div className="text-secondary fw-semibold mb-1">Technical Specifications</div>
+                      <div className="p-3 rounded-3 bg-dark border border-secondary-subtle text-light h-100">
+                        {selectedInv.specifications || "No technical specifications provided."}
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedInv.items?.length > 0 && (
+                    <div className="mt-3 pt-3 border-top border-secondary-subtle">
+                      <div className="text-secondary fw-semibold mb-2">
+                        Requested Line Items ({selectedInv.items.length})
+                      </div>
+                      <div className="table-responsive rounded-3 border border-secondary-subtle">
+                        <table className="table table-dark table-sm mb-0">
+                          <thead>
+                            <tr className="text-secondary">
+                              <th>#</th>
+                              <th>Item Description</th>
+                              <th>Qty</th>
+                              <th>Unit</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedInv.items.map((it) => (
+                              <tr key={it.id}>
+                                <td>{it.line_number}</td>
+                                <td>{it.description}</td>
+                                <td>{it.quantity}</td>
+                                <td>{it.unit_of_measure}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
                 {quotation?.status === "SUBMITTED" && (
                   <div className="alert alert-success small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -543,9 +679,8 @@ export default function InvitationsQuotations() {
                     </div>
                   )}
                 </form>
-              </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </Sidebar>

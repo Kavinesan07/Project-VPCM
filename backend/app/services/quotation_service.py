@@ -19,6 +19,7 @@ from app.dbmodel.enums import (
     VendorStatus,
 )
 from app.dbmodel.models import (
+    Category,
     ConflictDeclaration,
     EvaluationCriterion,
     Invitation,
@@ -47,7 +48,7 @@ from app.schemas.quotation import (
     SealedSubmissionStatusOut,
     VendorInvitationOut,
 )
-from app.schemas.requirement import RequirementDetailOut
+from app.schemas.requirement import RequirementDetailOut, RequirementItemOut
 from app.schemas.vendor import VersionCompareOut, VersionDiffItemOut
 from app.services.audit_helper import write_audit
 from app.services.notification_service import notify_users
@@ -529,8 +530,9 @@ def list_vendor_invitations(db: Session, vendor_user: User) -> list[VendorInvita
         return []
 
     rows = db.execute(
-        select(Invitation, Requirement, Quotation)
+        select(Invitation, Requirement, Quotation, Category.name)
         .join(Requirement, Requirement.id == Invitation.requirement_id)
+        .outerjoin(Category, Category.id == Requirement.category_id)
         .outerjoin(
             Quotation,
             (Quotation.invitation_id == Invitation.id)
@@ -544,22 +546,41 @@ def list_vendor_invitations(db: Session, vendor_user: User) -> list[VendorInvita
         .order_by(Invitation.created_at.desc(), Invitation.id.desc())
     ).all()
 
+    req_ids = [req.id for _, req, _, _ in rows]
+    items_by_req: dict[int, list[RequirementItemOut]] = {}
+    if req_ids:
+        item_rows = db.scalars(
+            select(RequirementItem)
+            .where(RequirementItem.requirement_id.in_(req_ids))
+            .order_by(RequirementItem.line_number.asc(), RequirementItem.id.asc())
+        ).all()
+        for it in item_rows:
+            items_by_req.setdefault(it.requirement_id, []).append(
+                RequirementItemOut.model_validate(it)
+            )
+
     return [
         VendorInvitationOut(
             invitation_id=inv.id,
             requirement_id=req.id,
             requirement_title=req.title,
             requirement_status=req.status,
+            category_name=cat_name,
+            description=req.description,
+            specifications=req.specifications,
             quantity=req.quantity,
             unit_of_measure=req.unit_of_measure,
+            estimated_unit_price=req.estimated_unit_price,
+            estimated_total=req.estimated_total,
             currency=req.currency,
             delivery_location=req.delivery_location,
             quotation_deadline=req.quotation_deadline,
             delivery_target=req.delivery_target,
+            items=items_by_req.get(req.id, []),
             quotation_id=q.id if q else None,
             quotation_status=q.status if q else None,
         )
-        for inv, req, q in rows
+        for inv, req, q, cat_name in rows
     ]
 
 

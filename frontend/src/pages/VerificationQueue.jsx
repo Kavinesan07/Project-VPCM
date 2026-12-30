@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { ApiError, apiRequest, downloadDocumentFile, toErrorState } from "../api";
+import ChangeRequestDiff from "../components/ChangeRequestDiff";
 import PageAlert from "../components/PageAlert";
 import Sidebar from "../components/Sidebar";
 import StatusBadge from "../components/StatusBadge";
@@ -381,27 +382,42 @@ export default function VerificationQueue() {
                     key={cr.id}
                     className="p-3 rounded-3 bg-app border border-secondary-subtle"
                   >
-                    <div className="d-flex justify-content-between align-items-center mb-2">
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                       <div>
+                        <span className="badge rounded-pill bg-dark border border-secondary-subtle text-accent me-2">
+                          {cr.change_type || cr.request_type}
+                        </span>
                         <strong>
-                          Request #{cr.id} · Vendor #{cr.vendor_id} · {cr.change_type || cr.request_type}
+                          Request #{cr.id} · Vendor #{cr.vendor_id}
                         </strong>
-                        <div className="small text-secondary">
-                          Verifier Note: {cr.verifier_comment || cr.reason || "—"}
-                        </div>
+                        {cr.created_at && (
+                          <span className="small text-secondary ms-2">
+                            · {new Date(cr.created_at).toLocaleString()}
+                          </span>
+                        )}
                       </div>
                       <StatusBadge status={cr.status} />
                     </div>
-                    <div className="row g-2 small mb-2">
-                      <div className="col-md-6">
-                        <span className="text-secondary">Old Values:</span>{" "}
-                        <code>{JSON.stringify(cr.previous_snapshot || cr.old_values)}</code>
-                      </div>
-                      <div className="col-md-6">
-                        <span className="text-info">New Values:</span>{" "}
-                        <code>{JSON.stringify(cr.payload || cr.new_values)}</code>
-                      </div>
+                    <div className="mb-2">
+                      <ChangeRequestDiff
+                        previousSnapshot={cr.previous_snapshot || cr.old_values}
+                        newPayload={cr.payload || cr.new_values}
+                      />
                     </div>
+                    {(cr.verifier_comment || cr.compliance_comment) && (
+                      <div className="small text-secondary mb-2">
+                        {cr.verifier_comment && (
+                          <div>
+                            <strong className="text-light">Verifier Note:</strong> {cr.verifier_comment}
+                          </div>
+                        )}
+                        {cr.compliance_comment && (
+                          <div>
+                            <strong className="text-light">Compliance Note:</strong> {cr.compliance_comment}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {((isVerifier && cr.status === "PENDING_VERIFICATION") ||
                       (isComplianceManager && cr.status === "PENDING_COMPLIANCE")) && (
                       <div className="d-flex flex-wrap gap-2 mt-2">
