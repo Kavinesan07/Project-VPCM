@@ -2,9 +2,17 @@ name: VPCM Phase 2 CI
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches:
+      - dev
+      - main
+      - "feature/**"
+
   pull_request:
-    branches: [main]
+    branches:
+      - dev
+      - main
+
+  workflow_dispatch:
 
 jobs:
   backend-tests:
